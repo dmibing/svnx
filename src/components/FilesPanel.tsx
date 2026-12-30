@@ -11,13 +11,14 @@ import {
   RotateCcw,
   MoreHorizontal,
   Folder,
+  FolderOpen,
   List,
   ListTree,
   ChevronRight,
   ChevronDown,
   ChevronsDownUp,
 } from "lucide-react";
-import type { FileEntry } from "../types";
+import type { Capabilities, FileEntry } from "../types";
 import { statusNames, letters } from "../i18n/zh-CN";
 import { filterFiles, isVersionedChange } from "../file-filter";
 import Select from "./Select";
@@ -51,6 +52,7 @@ export default function FilesPanel({
   onAction,
   menu,
   setMenu,
+  capabilities,
 }: {
   files: FileEntry[];
   selected: string;
@@ -66,12 +68,14 @@ export default function FilesPanel({
   onAction: (action: string) => void;
   menu: boolean;
   setMenu: (v: boolean) => void;
+  capabilities: Capabilities;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // Files sit under their folders by default; an explicit flat choice is kept.
   const [layout, setLayout] = useState(() =>
-    localStorage.getItem("svnx.fileLayout") === "tree" ? "tree" : "list",
+    localStorage.getItem("revx.fileLayout") === "list" ? "list" : "tree",
   );
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menuPoint, setMenuPoint] = useState({ x: 0, y: 0 });
@@ -165,6 +169,41 @@ export default function FilesPanel({
     estimateSize: () => (layout === "tree" ? 32 : 44),
     overscan: 8,
   });
+  const menuItems: [string, string][] = [
+    ["add", "添加到版本控制"],
+    ["untrack", "停止跟踪（保留本地文件）"],
+    ["untrackAndIgnore", "停止跟踪并忽略（保留本地文件）"],
+    ["delete", "删除并保留备份"],
+    ["deleteDirect", "直接删除（不备份）"],
+    ["move", "移动／重命名"],
+    ["ignore", "忽略未跟踪文件"],
+    ...(capabilities.ignoreRules
+      ? ([["ignoreRules", "管理忽略规则"]] as [string, string][])
+      : []),
+    ...(capabilities.properties
+      ? ([["properties", "查看／修改属性"]] as [string, string][])
+      : []),
+    ["history", "查看文件历史"],
+    ["conflict", "解决冲突"],
+    ...(capabilities.lock
+      ? ([
+          ["lock", "加锁"],
+          ["unlock", "解锁"],
+        ] as [string, string][])
+      : []),
+    ...(capabilities.partialUpdate
+      ? ([["updateSelected", "更新所选路径"]] as [string, string][])
+      : []),
+    ...(capabilities.cleanup
+      ? ([
+          [
+            "cleanup",
+            capabilities.vcs === "git" ? "整理仓库" : "清理工作副本",
+          ],
+        ] as [string, string][])
+      : []),
+    ["reveal", "在文件管理器中显示"],
+  ];
   const stateControl = (
     <Select
       icon={<ListFilter size={14} />}
@@ -272,7 +311,7 @@ export default function FilesPanel({
               aria-pressed={layout === mode}
               onClick={() => {
                 setLayout(mode);
-                localStorage.setItem("svnx.fileLayout", mode);
+                localStorage.setItem("revx.fileLayout", mode);
               }}
             >
               {mode === "tree" ? <ListTree size={14} /> : <List size={14} />}
@@ -333,7 +372,11 @@ export default function FilesPanel({
                     ) : (
                       <ChevronRight size={13} />
                     )}
-                    <Folder size={15} />
+                    {collapsed.has(node.path) ? (
+                      <Folder size={15} />
+                    ) : (
+                      <FolderOpen size={15} />
+                    )}
                     <span>{node.path.split("/").at(-1)}</span>
                   </button>
                   {file && (
@@ -496,24 +539,7 @@ export default function FilesPanel({
                 aria-label="文件操作"
                 style={{ left: menuPosition.x, top: menuPosition.y }}
               >
-                {[
-                  ["add", "添加到版本控制"],
-                  ["untrack", "停止跟踪（保留本地文件）"],
-                  ["untrackAndIgnore", "停止跟踪并忽略（保留本地文件）"],
-                  ["delete", "删除并保留备份"],
-                  ["deleteDirect", "直接删除（不备份）"],
-                  ["move", "移动／重命名"],
-                  ["ignore", "忽略未跟踪文件"],
-                  ["ignoreRules", "管理忽略规则"],
-                  ["properties", "查看／修改属性"],
-                  ["history", "查看文件历史"],
-                  ["conflict", "解决冲突"],
-                  ["lock", "加锁"],
-                  ["unlock", "解锁"],
-                  ["updateSelected", "更新所选路径"],
-                  ["cleanup", "清理工作副本"],
-                  ["reveal", "在文件管理器中显示"],
-                ].map(([id, label]) => (
+                {menuItems.map(([id, label]) => (
                   <button
                     key={id}
                     role="menuitem"

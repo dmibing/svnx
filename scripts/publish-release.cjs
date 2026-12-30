@@ -28,9 +28,9 @@ async function publishRelease() {
   // Keep credentials in stdin only, never in args, files, application bundles or logs.
   const curlConfig = `header = ${JSON.stringify("Authorization: Bearer " + credential.password)}\nheader = "Accept: application/vnd.github+json"\n`;
   let curl =
-    process.env.SVNX_CURL_PATH ||
+    process.env.REVX_CURL_PATH ||
     (process.platform === "win32" ? "curl.exe" : "curl");
-  if (process.platform === "win32" && !process.env.SVNX_CURL_PATH) {
+  if (process.platform === "win32" && !process.env.REVX_CURL_PATH) {
     const gitTools = execFileSync("git", ["--exec-path"], {
       encoding: "utf8",
     }).trim();
@@ -87,7 +87,10 @@ async function publishRelease() {
       );
     return result;
   }
-  const base = "https://api.github.com/repos/dmibing/svnx";
+  const repository = process.env.REVX_RELEASE_REPO || "owner/svnx";
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository))
+    throw new Error("REVX_RELEASE_REPO must look like owner/repo.");
+  const base = `https://api.github.com/repos/${repository}`;
   const tag = `v${audit.version}`;
   const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
   const section = changelog
@@ -107,7 +110,7 @@ async function publishRelease() {
     request(base + "/releases", "POST", {
       tag_name: tag,
       target_commitish: audit.commit,
-      name: `SVNX ${audit.version}`,
+      name: `RevX ${audit.version}`,
       draft: true,
       prerelease: false,
       body:
@@ -115,9 +118,9 @@ async function publishRelease() {
         "\n\n安装版支持自定义目录和应用内升级。便携版无需安装；已有设置继续沿用。\n校验文件见 SHA256SUMS.txt。",
     });
   const names = [
-    `SVNX-Setup-${audit.version}-x64.exe`,
-    `SVNX-Setup-${audit.version}-x64.exe.blockmap`,
-    `SVNX-${audit.version}-win-x64-portable.exe`,
+    `RevX-Setup-${audit.version}-x64.exe`,
+    `RevX-Setup-${audit.version}-x64.exe.blockmap`,
+    `RevX-${audit.version}-win-x64-portable.exe`,
     "SHA256SUMS.txt",
     "latest.yml",
   ];
@@ -134,7 +137,7 @@ async function publishRelease() {
     }
     console.log(`Uploading ${name}`);
     const asset = request(
-      `https://uploads.github.com/repos/dmibing/svnx/releases/${release.id}/assets?name=${encodeURIComponent(name)}`,
+      `https://uploads.github.com/repos/${repository}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`,
       "POST",
       null,
       file,

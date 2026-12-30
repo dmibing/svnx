@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 const { SvnService } = createRequire(import.meta.url)("../electron/svn.cjs");
-const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-tree-ui-"));
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-tree-ui-"));
 const root = path.join(temp, "wc"),
   repo = path.join(temp, "repo"),
   data = path.join(temp, "data");
@@ -57,7 +57,7 @@ try {
   );
   app = await electron.launch({
     args: ["."],
-    env: { ...process.env, SVNX_TEST_DATA: data, SVNX_DEV_URL: "" },
+    env: { ...process.env, REVX_TEST_DATA: data, REVX_DEV_URL: "" },
   });
   const page = await app.firstWindow();
   await expect(page.getByRole("heading", { name: /本地变更/ })).toBeVisible({
@@ -68,8 +68,8 @@ try {
   await app.evaluate(({ ipcMain }) => {
     globalThis.historyRequests = [];
     globalThis.historyDiffRequests = [];
-    ipcMain.removeHandler("svnx:run");
-    ipcMain.handle("svnx:run", async (_, request) => {
+    ipcMain.removeHandler("revx:run");
+    ipcMain.handle("revx:run", async (_, request) => {
       if (request.method === "diff") {
         globalThis.historyDiffRequests.push(request.params);
         return {

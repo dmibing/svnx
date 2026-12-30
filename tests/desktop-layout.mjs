@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 const { SvnService } = createRequire(import.meta.url)("../electron/svn.cjs");
-const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-layout-"));
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-layout-"));
 const root = path.join(temp, "wc"),
   data = path.join(temp, "data"),
   repo = path.join(temp, "repo");
@@ -48,7 +48,7 @@ try {
   );
   app = await electron.launch({
     args: ["."],
-    env: { ...process.env, SVNX_TEST_DATA: data, SVNX_DEV_URL: "" },
+    env: { ...process.env, REVX_TEST_DATA: data, REVX_DEV_URL: "" },
   });
   const page = await app.firstWindow();
   await expect(page.locator(".diff-empty strong")).toHaveText(

@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, Folder, Search } from "lucide-react";
 import {
   compareHistoryFile,
+  revisionLabel,
   type HistoryComparison,
 } from "../history-comparison";
 import type { LogPath } from "../types";
@@ -24,6 +25,11 @@ export default function HistoryFilesPanel({
   onBack: () => void;
 }) {
   const { commit, file } = comparison;
+  const vcs = file.vcs || "svn";
+  const actionNames =
+    vcs === "git"
+      ? { ...actions, R: "重命名" }
+      : actions;
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
   const prefix = useMemo(() => {
@@ -60,7 +66,13 @@ export default function HistoryFilesPanel({
   }, [file.repositoryPath, selected]);
   const select = (path: LogPath) =>
     onSelect(
-      compareHistoryFile(commit, path, file.oldRevision, file.newRevision),
+      compareHistoryFile(
+        commit,
+        path,
+        vcs,
+        file.oldRevision,
+        file.newRevision,
+      ),
     );
   return (
     <>
@@ -75,11 +87,12 @@ export default function HistoryFilesPanel({
             <ArrowLeft size={16} />
           </button>
           <strong>本次提交文件</strong>
-          <code>r{commit.revision}</code>
+          <code>{revisionLabel(commit.revision, vcs)}</code>
         </div>
         <p title={commit.message}>{commit.message || "（无提交说明）"}</p>
         <span className="history-files-range">
-          比较 r{file.oldRevision} → r{file.newRevision}
+          比较 {revisionLabel(file.oldRevision, vcs)} →{" "}
+          {revisionLabel(file.newRevision, vcs)}
         </span>
       </div>
       <div className="search-row history-files-search">
@@ -173,7 +186,7 @@ export default function HistoryFilesPanel({
                 </span>
                 <span
                   className={`badge ${path.action === "A" ? "added" : path.action === "D" ? "deleted" : "modified"}`}
-                  title={actions[path.action] || path.action}
+                  title={actionNames[path.action] || path.action}
                 >
                   {path.action}
                 </span>

@@ -8,7 +8,7 @@ const { pathToFileURL } = require("node:url");
 const { SvnService } = require("../electron/svn.cjs");
 
 test("status expands unversioned directories, previews children and adds overlapping selections", async () => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-unversioned-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-unversioned-"));
   const root = path.join(temp, "wc");
   const cli = (command, args, cwd = root) => {
     const result = spawnSync(command, args, {
@@ -139,7 +139,7 @@ test("status expands unversioned directories, previews children and adds overlap
     );
   } finally {
     assert.equal(path.dirname(path.resolve(temp)), path.resolve(os.tmpdir()));
-    assert.ok(path.basename(temp).startsWith("svnx-unversioned-"));
+    assert.ok(path.basename(temp).startsWith("revx-unversioned-"));
     await fs.rm(temp, { recursive: true, force: true });
   }
 });

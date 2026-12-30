@@ -8,7 +8,7 @@ import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
 const execute = promisify(execFile);
-const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-portable-test-"));
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-portable-test-"));
 const version = JSON.parse(await fs.readFile("package.json", "utf8")).version;
 const server = net.createServer();
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -25,10 +25,10 @@ try {
     }),
   );
   child = spawn(
-    path.resolve(`release/SVNX-${version}-win-x64-portable.exe`),
+    path.resolve(`release/RevX-${version}-win-x64-portable.exe`),
     [`--remote-debugging-port=${port}`],
     {
-      env: { ...process.env, SVNX_TEST_DATA: temp, SVNX_DEV_URL: "" },
+      env: { ...process.env, REVX_TEST_DATA: temp, REVX_DEV_URL: "" },
       stdio: "ignore",
     },
   );
@@ -51,7 +51,7 @@ try {
   while (Date.now() < deadline) {
     helper =
       (await processes()).find(
-        (process) => process.Name === "SVNX.Startup.exe",
+        (process) => process.Name === "RevX.Startup.exe",
       ) || helper;
     try {
       browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
@@ -80,7 +80,7 @@ try {
   await expect
     .poll(async () =>
       (await processes()).some(
-        (process) => process.Name === "SVNX.Startup.exe",
+        (process) => process.Name === "RevX.Startup.exe",
       ),
     )
     .toBe(false);

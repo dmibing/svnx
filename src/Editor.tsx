@@ -2,6 +2,7 @@ import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import { useEffect, useRef } from "react";
 import type { Diff } from "./types";
 import { editorLanguage } from "./editor-language";
+import { monacoThemeFor } from "./themes";
 import "./editor-language-support";
 export default function Editor({
   file,
@@ -94,7 +95,9 @@ export default function Editor({
     previous?.modified.dispose();
   }, [file.path, file.before, file.after]);
   useEffect(() => {
-    monaco.editor.setTheme(dark ? "svnx-dark" : "vs");
+    monaco.editor.setTheme(
+      monacoThemeFor(document.documentElement.dataset.theme || "", dark),
+    );
   }, [dark]);
   useEffect(() => {
     ref.current?.updateOptions({
@@ -189,7 +192,9 @@ export function ResultEditor({
     editor.pushUndoStop();
   }, [value]);
   useEffect(() => {
-    monaco.editor.setTheme(dark ? "svnx-dark" : "vs");
+    monaco.editor.setTheme(
+      monacoThemeFor(document.documentElement.dataset.theme || "", dark),
+    );
   }, [dark]);
   useEffect(() => {
     editorRef.current?.updateOptions({ readOnly: disabled });

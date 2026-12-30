@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 const { SvnService } = createRequire(import.meta.url)("../electron/svn.cjs");
-const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-tree-ui-"));
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-tree-ui-"));
 const root = path.join(temp, "wc"),
   repo = path.join(temp, "repo"),
   data = path.join(temp, "data");
@@ -57,20 +57,28 @@ try {
   );
   app = await electron.launch({
     args: ["."],
-    env: { ...process.env, SVNX_TEST_DATA: data, SVNX_DEV_URL: "" },
+    env: { ...process.env, REVX_TEST_DATA: data, REVX_DEV_URL: "" },
   });
   let page = await app.firstWindow();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Files sit under folders by default; start from the flat list on purpose.
+  await page.getByRole("button", { name: "平铺显示", exact: true }).click();
   await expect(page.locator(".file-row")).toHaveCount(3, { timeout: 30000 });
   await page.getByRole("button", { name: "文件树显示", exact: true }).click();
   await expect(page.locator(".tree-folder")).toHaveCount(2);
+  await expect(
+    page.locator('.tree-folder-label[title="src"] svg.lucide-folder-open'),
+  ).toBeVisible();
   await page
     .getByRole("checkbox", { name: "选择目录 src", exact: true })
     .check();
   await expect(page.locator(".list-summary")).toContainText("已选择 2 个文件");
   await page.locator('.tree-folder-label[title="src"]').click();
   await expect(page.locator(".file-row")).toHaveCount(2);
+  await expect(
+    page.locator('.tree-folder-label[title="src"] svg.lucide-folder'),
+  ).toBeVisible();
   await expect(page.locator(".list-summary")).toContainText("已选择 2 个文件");
   await page
     .getByRole("textbox", { name: "搜索文件", exact: true })
@@ -104,7 +112,7 @@ try {
   );
   await fs.mkdir("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/file-tree-light.png" });
-  await page.evaluate(() => localStorage.setItem("svnx.fileLayout", "tree"));
+  await page.evaluate(() => localStorage.setItem("revx.fileLayout", "tree"));
   await page.reload();
   await expect(
     page.getByRole("button", { name: "文件树显示", exact: true }),
@@ -144,6 +152,11 @@ try {
     .locator(".file-row:not(.tree-folder)")
     .filter({ hasText: "notes.md" })
     .click();
+  // Monaco loads on demand; the lightweight diff view is the default.
+  await page.getByRole("button", { name: "打开编辑器", exact: true }).click();
+  await expect(page.locator(".monaco-diff-editor")).toBeVisible({
+    timeout: 20000,
+  });
   await expect(
     page.locator(".monaco-diff-editor .modified .view-lines"),
   ).toContainText("notes");

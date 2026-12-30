@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 
 const directory = await fs.mkdtemp(
-  path.join(os.tmpdir(), "svnx-native-startup-"),
+  path.join(os.tmpdir(), "revx-native-startup-"),
 );
-const executable = path.resolve("build/startup/SVNX.Startup.exe");
+const executable = path.resolve("build/startup/RevX.Startup.exe");
 const children = [];
 function launch(parent, name, reduced = false) {
   const ready = path.join(directory, name + ".ready");

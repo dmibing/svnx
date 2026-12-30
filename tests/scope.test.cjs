@@ -18,7 +18,7 @@ function cli(args, cwd) {
   return result.stdout;
 }
 test("selected subdirectory bounds status, diff, commit, revert, update and shared-WC scheduling", async () => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-scope-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-scope-"));
   const root = path.join(temp, "wc"),
     other = path.join(temp, "other"),
     repo = path.join(temp, "repo");

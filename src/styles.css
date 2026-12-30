@@ -3212,3 +3212,95 @@ kbd {
   outline: none;
   box-shadow: none;
 }
+
+
+/* Additional themes. Every block mirrors the variable set above so any component
+   that reads the custom properties follows the active theme. */
+:root[data-theme="vscode-dark"] {
+  --bg: #1e1e1e;
+  --sidebar: #252526;
+  --surface: #2d2d30;
+  --hover: #2a2d2e;
+  --line: #3c3c3c;
+  --muted: #8a8a8a;
+  --text: #d4d4d4;
+  --soft: #b4b4b4;
+  --blue: #569cd6;
+  --blue-bg: #264f78;
+  --green: #6a9955;
+  --green-bg: #23381f;
+  --red: #f48771;
+  --red-bg: #3d231f;
+  --orange: #d7ba7d;
+  --orange-bg: #3a3120;
+  --shadow: 0 16px 60px #0009;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: dark;
+}
+:root[data-theme="vscode-light"] {
+  --bg: #ffffff;
+  --sidebar: #f3f3f3;
+  --surface: #f8f8f8;
+  --hover: #ececec;
+  --line: #e5e5e5;
+  --muted: #6f6f6f;
+  --text: #333333;
+  --soft: #5a5a5a;
+  --blue: #005fb8;
+  --blue-bg: #d6e9ff;
+  --green: #388a34;
+  --green-bg: #e6f4e6;
+  --red: #a1260d;
+  --red-bg: #fdeeee;
+  --orange: #b27c00;
+  --orange-bg: #fdf3e0;
+  --shadow: 0 16px 60px #18243c26;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: light;
+}
+:root[data-theme="monokai"] {
+  --bg: #272822;
+  --sidebar: #1e1f1c;
+  --surface: #2f302a;
+  --hover: #3e3d32;
+  --line: #49483e;
+  --muted: #a6a49a;
+  --text: #f8f8f2;
+  --soft: #c2c2b0;
+  --blue: #66d9ef;
+  --blue-bg: #2b3b45;
+  --green: #a6e22e;
+  --green-bg: #2c3a1c;
+  --red: #f92672;
+  --red-bg: #3d1f2c;
+  --orange: #fd971f;
+  --orange-bg: #3d2e1a;
+  --shadow: 0 16px 60px #000a;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: dark;
+}
+:root[data-theme="solarized-light"] {
+  --bg: #fdf6e3;
+  --sidebar: #eee8d5;
+  --surface: #f7f1de;
+  --hover: #e8e1cb;
+  --line: #ddd6c1;
+  --muted: #93a1a1;
+  --text: #586e75;
+  --soft: #657b83;
+  --blue: #268bd2;
+  --blue-bg: #e1edf5;
+  --green: #859900;
+  --green-bg: #eef0d8;
+  --red: #dc322f;
+  --red-bg: #fae6e4;
+  --orange: #b58900;
+  --orange-bg: #f7efd6;
+  --shadow: 0 16px 60px #07364226;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: light;
+}

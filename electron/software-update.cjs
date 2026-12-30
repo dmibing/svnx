@@ -1,8 +1,28 @@
 const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
+const path = require("node:path");
 const { CancellationToken } = require("builder-util-runtime");
 const semver = require("semver");
-const RELEASE_URL = "https://github.com/dmibing/svnx/releases/latest";
-const RELEASE_API = "https://api.github.com/repos/dmibing/svnx/releases/latest";
+// Release channel, in order of precedence: the REVX_RELEASE_REPO override, the
+// repository baked in at build time (electron/release-channel.json, written by
+// scripts/release-channel.cjs and never committed), then the sanitised
+// placeholder. Without a real repository the app simply finds no updates.
+function bakedRepository() {
+  try {
+    const value = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "release-channel.json"), "utf8"),
+    ).repository;
+    return typeof value === "string" && /^[\w.-]+\/[\w.-]+$/.test(value)
+      ? value
+      : "";
+  } catch {
+    return "";
+  }
+}
+const repository =
+  process.env.REVX_RELEASE_REPO || bakedRepository() || "owner/svnx";
+const RELEASE_URL = `https://github.com/${repository}/releases/latest`;
+const RELEASE_API = `https://api.github.com/repos/${repository}/releases/latest`;
 
 function notes(value) {
   return (
@@ -170,7 +190,7 @@ class SoftwareUpdate extends EventEmitter {
     )
       throw new Error("更新包尚未下载并校验完成。");
     if (this.busy())
-      throw new Error("仍有 SVN 任务正在运行，请完成后再重启升级。");
+      throw new Error("仍有版本库任务正在运行，请完成后再重启升级。");
     this.set({ phase: "installing", error: undefined });
     try {
       this.install();

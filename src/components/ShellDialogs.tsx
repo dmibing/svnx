@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Sun, Moon, Monitor, Check, Loader2, FolderOpen } from "lucide-react";
 import Dialog from "./Dialog";
 import Select from "./Select";
 import SoftwareUpdate from "./SoftwareUpdate";
 import { bridge, unwrap, useClient } from "../client";
+import { themes } from "../themes";
+import { getAiKey, setAiKey } from "../ai";
 import type { Credentials, Settings, Workspace } from "../types";
 import type { Execute } from "./Operations";
 export function SettingsDialog({
@@ -15,8 +17,13 @@ export function SettingsDialog({
   onError: (e: Error) => void;
   onBackups: () => void;
 }) {
-  const { settings, engine, engineError, set } = useClient();
+  const { settings, engine, engineError, gitEngine, gitEngineError, set } =
+    useClient();
   const [b, setBusy] = useState(false);
+  const [aiKey, setAiKeyValue] = useState(() => getAiKey());
+  const [aiBaseUrl, setAiBaseUrl] = useState(settings.aiBaseUrl || "");
+  const [aiModel, setAiModel] = useState(settings.aiModel || "");
+  const saving = useRef<Promise<void>>(Promise.resolve());
   const action = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -26,6 +33,19 @@ export function SettingsDialog({
     } finally {
       setBusy(false);
     }
+  };
+  const savePatch = (patch: Partial<Settings>) => {
+    saving.current = saving.current
+      .catch(() => {})
+      .then(() =>
+        bridge()
+          .settings(patch)
+          .then(unwrap)
+          .then((next) => {
+            set({ settings: next });
+          })
+          .catch((e) => onError(e as Error)),
+      );
   };
   return (
     <Dialog
@@ -39,30 +59,33 @@ export function SettingsDialog({
           <h3>外观</h3>
           <p>选择工作空间的配色方案。</p>
           <div className="theme-options">
-            {(
-              [
-                { id: "light", name: "浅色", icon: Sun },
-                { id: "dark", name: "深色", icon: Moon },
-                { id: "system", name: "跟随系统", icon: Monitor },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                className={settings.theme === t.id ? "chosen" : ""}
-                onClick={() =>
-                  void action(async () => {
-                    const next = unwrap(
-                      await bridge().settings({ theme: t.id }),
-                    );
-                    set({ settings: next });
-                  })
-                }
-              >
-                <t.icon size={22} />
-                <span>{t.name}</span>
-                {settings.theme === t.id && <Check size={13} />}
-              </button>
-            ))}
+            {themes.map((theme) => {
+              const Icon =
+                theme.id === "system"
+                  ? Monitor
+                  : theme.appearance === "dark"
+                    ? Moon
+                    : Sun;
+              return (
+                <button
+                  key={theme.id}
+                  className={settings.theme === theme.id ? "chosen" : ""}
+                  title={`${theme.name}（${theme.appearance === "dark" ? "深色" : theme.appearance === "light" ? "浅色" : "跟随系统"}）`}
+                  onClick={() =>
+                    void action(async () => {
+                      const next = unwrap(
+                        await bridge().settings({ theme: theme.id }),
+                      );
+                      set({ settings: next });
+                    })
+                  }
+                >
+                  <Icon size={20} />
+                  <span>{theme.name}</span>
+                  {settings.theme === theme.id && <Check size={13} />}
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="settings-section">
@@ -89,6 +112,84 @@ export function SettingsDialog({
             <FolderOpen size={14} />
             选择 SVN 1.14+ 可执行文件
           </button>
+        </div>
+        <div className="settings-section">
+          <h3>Git 命令行引擎</h3>
+          <p className="break-path">
+            {settings.gitPath} · {gitEngine || "未检测到"}
+          </p>
+          {gitEngineError && (
+            <p className="inline-warning">{gitEngineError}</p>
+          )}
+          <button
+            className="button"
+            disabled={b}
+            onClick={() =>
+              void action(async () => {
+                const next = unwrap(await bridge().chooseGitEngine());
+                if (next)
+                  set({
+                    settings: { ...settings, gitPath: next.path },
+                    gitEngine: next.version,
+                    gitEngineError: "",
+                  });
+              })
+            }
+          >
+            <FolderOpen size={14} />
+            选择 Git 2.20+ 可执行文件
+          </button>
+        </div>
+        <div className="settings-section">
+          <h3>AI 助手</h3>
+          <p>用于在提交弹窗中根据当前变更生成提交说明。</p>
+          <label className="field-label" htmlFor="ai-base-url">
+            接口地址
+          </label>
+          <input
+            id="ai-base-url"
+            className="text-input"
+            placeholder="https://api.openai.com/v1"
+            value={aiBaseUrl}
+            onChange={(event) => {
+              const value = event.target.value;
+              setAiBaseUrl(value);
+              savePatch({ aiBaseUrl: value });
+            }}
+          />
+          <label className="field-label" htmlFor="ai-model">
+            模型
+          </label>
+          <input
+            id="ai-model"
+            className="text-input"
+            placeholder="gpt-4o-mini"
+            value={aiModel}
+            onChange={(event) => {
+              const value = event.target.value;
+              setAiModel(value);
+              savePatch({ aiModel: value });
+            }}
+          />
+          <label className="field-label" htmlFor="ai-key">
+            API 密钥
+          </label>
+          <input
+            id="ai-key"
+            className="text-input"
+            type="password"
+            autoComplete="off"
+            placeholder="sk-…"
+            value={aiKey}
+            onChange={(event) => {
+              const value = event.target.value;
+              setAiKeyValue(value);
+              setAiKey(value);
+            }}
+          />
+          <p className="modal-note">
+            密钥仅在本次运行内保留，不写入设置文件。
+          </p>
         </div>
         <div className="settings-section">
           <h3>外部差异工具</h3>

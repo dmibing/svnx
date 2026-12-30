@@ -1,0 +1,337 @@
+.git-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.git-panel-header > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.git-panel-header span,
+.git-summary span {
+  color: var(--soft);
+  font-size: 12px;
+}
+.git-panel-header strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.git-panel-header small {
+  color: var(--soft);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.git-panel-header .icon-button {
+  margin-left: auto;
+}
+.git-panel-section {
+  margin-top: 12px;
+}
+.git-panel-section .field-label {
+  margin-bottom: 6px;
+}
+.git-branch-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.git-branch-row,
+.git-stash-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  min-height: 38px;
+}
+.git-branch-row:last-child,
+.git-stash-row:last-child {
+  border-bottom: 0;
+}
+.git-branch-row.current {
+  background: var(--blue-bg);
+}
+.git-branch-row > svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.git-branch-row.current > svg,
+.git-branch-row.current .git-branch-name {
+  color: var(--blue);
+}
+.git-branch-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.git-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--blue);
+  background: var(--blue-bg);
+  white-space: nowrap;
+}
+.git-branch-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.git-branch-actions .button {
+  padding: 2px 7px;
+  min-height: 26px;
+  font-size: 12px;
+}
+.danger-text {
+  color: var(--red);
+}
+.git-confirm-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.git-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.git-inline-form {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.git-inline-form .text-input {
+  flex: 1;
+  min-width: 150px;
+}
+.git-inline-form .button {
+  flex-shrink: 0;
+}
+.git-stash-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.git-stash-info .git-branch-name {
+  flex: 1;
+}
+.git-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  margin-bottom: 10px;
+}
+.git-summary > div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.git-summary > div span {
+  width: 72px;
+  flex-shrink: 0;
+}
+.git-summary > div strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.message-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.message-label-row .field-label {
+  margin: 0;
+}
+.message-ai {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.message-ai small {
+  color: var(--soft);
+  font-size: 12px;
+}
+.message-ai .button {
+  padding: 3px 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+.git-scope-fixed {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.settings-grid .theme-options {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.settings-grid .theme-options button {
+  flex: 1 1 calc(33.333% - 6px);
+  min-width: 88px;
+  height: 62px;
+  gap: 5px;
+  padding: 6px 4px;
+  font-size: 11px;
+}
+.settings-grid .theme-options button > svg:last-child:not(:first-child) {
+  right: 5px;
+  top: 5px;
+}
+.light-diff-slot {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.light-diff {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+  font-family: Consolas, "Cascadia Code", "Microsoft YaHei UI", monospace;
+}
+.light-diff-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--soft);
+  font-size: 12px;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  flex-shrink: 0;
+}
+.light-diff-degraded {
+  color: var(--orange);
+}
+.light-diff-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+.light-diff-inner {
+  position: relative;
+}
+.light-diff-row {
+  display: flex;
+  align-items: stretch;
+  font-size: 12.5px;
+  line-height: 21px;
+  white-space: pre;
+}
+.light-diff-row.split {
+  display: grid;
+}
+.light-diff-row.inline.add {
+  background: var(--green-bg);
+}
+.light-diff-row.inline.del {
+  background: var(--red-bg);
+}
+.light-diff-cell {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+}
+.light-diff-cell:last-child {
+  border-right: 0;
+}
+.light-diff-cell.add {
+  background: var(--green-bg);
+}
+.light-diff-cell.del {
+  background: var(--red-bg);
+}
+.light-diff-number {
+  flex-shrink: 0;
+  width: 46px;
+  padding: 0 8px 0 4px;
+  text-align: right;
+  color: var(--muted);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  user-select: none;
+}
+.light-diff-sign {
+  flex-shrink: 0;
+  width: 16px;
+  text-align: center;
+  color: var(--soft);
+  user-select: none;
+}
+.light-diff-row.add .light-diff-sign {
+  color: var(--green);
+}
+.light-diff-row.del .light-diff-sign {
+  color: var(--red);
+}
+.light-diff-text {
+  flex: 1;
+  min-width: 0;
+  padding-right: 12px;
+  white-space: pre;
+}
+.light-diff-fallback {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--soft);
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
+.light-diff-fallback strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.light-diff-fallback span {
+  font-size: 12px;
+}
+.diff-toolbar .light-diff-toggle {
+  padding: 2px 8px;
+  min-height: 28px;
+  font-size: 12px;
+}

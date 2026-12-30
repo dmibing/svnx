@@ -5,8 +5,12 @@ import os from "node:os";
 import http from "node:http";
 import { createHash } from "node:crypto";
 
-const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-software-update-"));
-const payload = Buffer.from("MZ-SVNX-test-payload-never-executed");
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-software-update-"));
+const payload = Buffer.from("MZ-RevX-test-payload-never-executed");
+// electron-updater fixes the current version when it is constructed, so the
+// fake release must stay newer than whatever version the app really ships.
+const { version } = JSON.parse(await fs.readFile("package.json", "utf8"));
+const feedVersion = `${Number(version.split(".")[0]) + 1}.0.0`;
 let corrupt = false,
   app;
 const server = http.createServer((request, response) => {
@@ -15,7 +19,7 @@ const server = http.createServer((request, response) => {
       .update(corrupt ? "wrong" : payload)
       .digest("base64");
     response.end(
-      `version: 0.1.99\nfiles:\n  - url: test.exe\n    sha512: ${digest}\n    size: ${payload.length}\npath: test.exe\nsha512: ${digest}\nreleaseDate: '2026-10-26T00:00:00Z'\n`,
+      `version: ${feedVersion}\nfiles:\n  - url: test.exe\n    sha512: ${digest}\n    size: ${payload.length}\npath: test.exe\nsha512: ${digest}\nreleaseDate: '2026-10-26T00:00:00Z'\n`,
     );
   } else {
     response.end(payload);
@@ -34,7 +38,7 @@ try {
   );
   app = await electron.launch({
     args: ["."],
-    env: { ...process.env, SVNX_TEST_DATA: temp, SVNX_DEV_URL: "" },
+    env: { ...process.env, REVX_TEST_DATA: temp, REVX_DEV_URL: "" },
   });
   const page = await app.firstWindow();
   await expect(page.locator(".welcome")).toBeVisible({ timeout: 30000 });
@@ -60,7 +64,7 @@ try {
         updater.logger = null;
         updater.app = {
           version: "0.1.21",
-          name: "SVNX Test",
+          name: "RevX Test",
           isPackaged: true,
           userDataPath: directory,
           baseCachePath: directory,
@@ -108,10 +112,10 @@ try {
       currentVersion: "0.1.21",
       mode: "installed",
       phase: "idle",
-      releaseUrl: "https://github.com/dmibing/svnx/releases/latest",
+      releaseUrl: "https://github.com/owner/svnx/releases/latest",
     };
-    ipcMain.removeHandler("svnx:software-update");
-    ipcMain.handle("svnx:software-update", (_, action) => {
+    ipcMain.removeHandler("revx:software-update");
+    ipcMain.handle("revx:software-update", (_, action) => {
       globalThis.updateUiCalls.push(action);
       if (action === "check")
         state = {
@@ -131,7 +135,7 @@ try {
           };
         state = { ...state, phase: "installing" };
       }
-      BrowserWindow.getAllWindows()[0].webContents.send("svnx:event", {
+      BrowserWindow.getAllWindows()[0].webContents.send("revx:event", {
         type: "software-update",
         state,
       });

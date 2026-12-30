@@ -1,4 +1,7 @@
-export type Theme = "light" | "dark" | "system";
+import type { ThemeId } from "./themes";
+export type { ThemeId };
+export type Theme = ThemeId;
+export type Vcs = "svn" | "git";
 export type Status =
   | "modified"
   | "added"
@@ -25,6 +28,8 @@ export interface FileEntry {
   movedFrom?: string;
   movedTo?: string;
   lock?: { owner: string; comment: string } | null;
+  /** Git only: the index already carries this change. */
+  staged?: boolean;
 }
 export interface Workspace {
   id: string;
@@ -35,6 +40,31 @@ export interface Workspace {
   repositoryRoot: string;
   uuid: string;
   revision: number;
+  vcs: Vcs;
+  branch?: string;
+  head?: string;
+  detached?: boolean;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
+}
+export interface Capabilities {
+  vcs: Vcs;
+  lock: boolean;
+  properties: boolean;
+  cleanup: boolean;
+  syncCommit: boolean;
+  keepLocks: boolean;
+  ignoreRules: boolean;
+  ignoreScopes: string[];
+  branches: boolean;
+  remote: boolean;
+  stash: boolean;
+  clone: boolean;
+  checkout: boolean;
+  partialUpdate: boolean;
+  revisionLabel: "revision" | "sha";
+  incomingUnit: "paths" | "commits";
 }
 export interface Settings {
   statusCat: boolean;
@@ -43,7 +73,10 @@ export interface Settings {
   theme: Theme;
   listWidth: number;
   svnPath: string;
+  gitPath: string;
   externalTool: string;
+  aiBaseUrl: string;
+  aiModel: string;
   locale: "zh-CN";
 }
 export interface Diff {
@@ -70,7 +103,8 @@ export interface LogPath {
   copyRevision?: number;
 }
 export interface LogEntry {
-  revision: number;
+  /** SVN revision number, or a Git commit id. */
+  revision: number | string;
   author: string;
   date: string;
   message: string;
@@ -111,25 +145,37 @@ export interface Conflict {
   fingerprint: string;
   kinds: string[];
 }
+export interface MemoryUsage {
+  rss: number;
+  heapUsed: number;
+  heapLimit: number;
+  level: "normal" | "high" | "critical";
+}
 export interface Envelope<T> {
   ok: boolean;
   data: T;
   error?: { code: string; message: string };
 }
-export interface SvnxBridge {
+export interface Bootstrap {
+  version: number;
+  settings: Settings;
+  workspaces: Workspace[];
+  engine?: string;
+  engineError?: string;
+  gitEngine?: string;
+  gitEngineError?: string;
+  capabilities: Record<Vcs, Capabilities>;
+  incomingUpdates?: Record<
+    string,
+    { count?: number; checkedAt?: string; error?: string }
+  >;
+}
+export interface RevxBridge {
   softwareUpdate(
     action: "status" | "check" | "download" | "cancel" | "install" | "release",
   ): Promise<Envelope<SoftwareUpdateState>>;
   startupReady(): void;
-  bootstrap(): Promise<
-    Envelope<{
-      version: number;
-      settings: Settings;
-      workspaces: Workspace[];
-      engine?: string;
-      engineError?: string;
-    }>
-  >;
+  bootstrap(): Promise<Envelope<Bootstrap>>;
   run(request: {
     id: string;
     method: string;
@@ -142,8 +188,25 @@ export interface SvnxBridge {
   removeWorkspace(id: string): Promise<Envelope<boolean>>;
   settings(patch: Partial<Settings>): Promise<Envelope<Settings>>;
   chooseEngine(): Promise<Envelope<{ path: string; version: string } | null>>;
+  chooseGitEngine(): Promise<Envelope<{ path: string; version: string } | null>>;
   chooseExternalTool(): Promise<Envelope<string | null>>;
   externalDiff(params: Record<string, unknown>): Promise<Envelope<boolean>>;
+  ai(request: {
+    action: "commitMessage" | "review";
+    workspaceId: string;
+    paths?: string[];
+    staged?: boolean;
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+  }): Promise<
+    Envelope<{
+      text: string;
+      files: number;
+      truncated: boolean;
+      source: "staged" | "working";
+    }>
+  >;
   reveal(params: {
     workspaceId?: string;
     path?: string;
@@ -172,6 +235,6 @@ export interface SoftwareUpdateState {
 }
 declare global {
   interface Window {
-    svnx?: SvnxBridge;
+    revx?: RevxBridge;
   }
 }

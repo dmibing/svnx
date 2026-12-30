@@ -1,4 +1,4 @@
-import type { FileEntry } from "./types";
+import type { FileEntry, Vcs } from "./types";
 
 export const isVersionedChange = (file: FileEntry) =>
   !["unversioned", "ignored", "normal", "none", "external"].includes(
@@ -8,8 +8,9 @@ export const isVersionedChange = (file: FileEntry) =>
   file.props === "conflicted" ||
   file.treeConflict;
 
-export const isCommittable = (file: FileEntry) =>
-  ["modified", "added", "deleted", "replaced"].includes(file.status) &&
+export const isCommittable = (file: FileEntry, vcs: Vcs = "svn") =>
+  (["modified", "added", "deleted", "replaced"].includes(file.status) ||
+    (vcs === "git" && file.status === "unversioned")) &&
   !file.treeConflict &&
   file.props !== "conflicted";
 

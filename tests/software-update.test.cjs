@@ -63,7 +63,7 @@ test("software updates are explicit, deduplicate checks/downloads and block inst
   await tick();
   assert.equal(service.snapshot().phase, "downloaded");
   assert.equal(updater.installs, 0);
-  assert.throws(() => service.apply(), /SVN/);
+  assert.throws(() => service.apply(), /版本库/);
   busy = false;
   service.apply();
   assert.equal(updater.installs, 1);
@@ -103,7 +103,7 @@ test("portable checks only the fixed public release endpoint and cannot install"
     fetchRelease: async (url) => {
       assert.equal(
         url,
-        "https://api.github.com/repos/dmibing/svnx/releases/latest",
+        "https://api.github.com/repos/owner/svnx/releases/latest",
       );
       return release;
     },

@@ -1,5 +1,15 @@
 import { create } from "zustand";
-import type { Envelope, Settings, Workspace, FileEntry, Task } from "./types";
+import type {
+  Bootstrap,
+  Capabilities,
+  Envelope,
+  FileEntry,
+  MemoryUsage,
+  Settings,
+  Task,
+  Vcs,
+  Workspace,
+} from "./types";
 const hiddenTasks = new Set([
   "status",
   "incoming",
@@ -14,6 +24,8 @@ const hiddenTasks = new Set([
   "backups",
   "commitPlan",
   "revertPlan",
+  "branches",
+  "stashList",
 ]);
 export function unwrap<T>(result: Envelope<T>): T {
   if (!result.ok)
@@ -24,9 +36,9 @@ export function unwrap<T>(result: Envelope<T>): T {
   return result.data;
 }
 export const bridge = () => {
-  if (!window.svnx)
-    throw new Error("请通过 Electron 桌面客户端使用真实 SVN 功能。");
-  return window.svnx;
+  if (!window.revx)
+    throw new Error("请通过 Electron 桌面客户端使用真实的版本库功能。");
+  return window.revx;
 };
 const pending = new Map<string, Promise<unknown>>();
 export interface Challenge {
@@ -92,7 +104,15 @@ export async function run<T = unknown>(
 interface State {
   incomingUpdates: Record<
     string,
-    { count?: number; checkedAt?: string; error?: string }
+    {
+      count?: number;
+      checkedAt?: string;
+      error?: string;
+      ahead?: number;
+      behind?: number;
+      branch?: string;
+      upstream?: string | null;
+    }
   >;
   settings: Settings;
   workspaces: Workspace[];
@@ -100,12 +120,39 @@ interface State {
   files: Record<string, FileEntry[]>;
   tasks: Task[];
   challenges: Challenge[];
+  capabilities: Record<Vcs, Capabilities> | null;
   engine: string;
   engineError: string;
+  gitEngine: string;
+  gitEngineError: string;
+  memory: MemoryUsage | null;
   booted: boolean;
   set: (patch: Partial<State>) => void;
   refresh: (id: string, fresh?: boolean) => Promise<void>;
   initialize: () => Promise<void>;
+}
+// Keep only the most recently used workspaces in memory; large status lists are
+// the biggest renderer allocation, so older ones are dropped on purpose.
+const statusWorkspacesKept = 3;
+const touched = new Map<string, number>();
+function trimFiles(
+  files: Record<string, FileEntry[]>,
+  current: string,
+): Record<string, FileEntry[]> {
+  const ids = Object.keys(files);
+  if (ids.length <= statusWorkspacesKept) return files;
+  touched.set(current, Date.now());
+  const keep = new Set(
+    [current, ...ids].slice(0, statusWorkspacesKept + 1).filter(Boolean),
+  );
+  const ranked = [...new Set([current, ...ids])]
+    .filter(Boolean)
+    .sort((a, b) => (touched.get(b) || 0) - (touched.get(a) || 0))
+    .slice(0, statusWorkspacesKept);
+  for (const id of ranked) keep.add(id);
+  const next: Record<string, FileEntry[]> = {};
+  for (const id of keep) if (files[id]) next[id] = files[id];
+  return next;
 }
 export const useClient = create<State>((set, get) => ({
   incomingUpdates: {},
@@ -116,7 +163,10 @@ export const useClient = create<State>((set, get) => ({
     theme: "system",
     listWidth: 330,
     svnPath: "svn",
+    gitPath: "git",
     externalTool: "",
+    aiBaseUrl: "",
+    aiModel: "",
     locale: "zh-CN",
   },
   workspaces: [],
@@ -124,8 +174,12 @@ export const useClient = create<State>((set, get) => ({
   files: {},
   tasks: [],
   challenges: [],
+  capabilities: null,
   engine: "",
   engineError: "",
+  gitEngine: "",
+  gitEngineError: "",
+  memory: null,
   booted: false,
   set: (patch) => set(patch),
   refresh: async (id, fresh = false) => {
@@ -134,7 +188,10 @@ export const useClient = create<State>((set, get) => ({
       { workspaceId: id },
       { dedupe: !fresh },
     );
-    set((s) => ({ files: { ...s.files, [id]: entries } }));
+    set((s) => ({ files: trimFiles({ ...s.files, [id]: entries }, id) }));
+    // The renderer runs with --expose-gc; reclaim after a large status list.
+    if (get().memory && get().memory!.level !== "normal")
+      (window as unknown as { gc?: () => void }).gc?.();
     const info = await run<Partial<Workspace>>(
       "info",
       { workspaceId: id },
@@ -147,20 +204,30 @@ export const useClient = create<State>((set, get) => ({
     }));
   },
   initialize: async () => {
-    if (!window.svnx) {
+    if (!window.revx) {
       set({ booted: true });
       return;
     }
-    const data = unwrap(await bridge().bootstrap());
+    const data: Bootstrap = unwrap(await bridge().bootstrap());
     set({
       ...data,
+      capabilities: data.capabilities,
       engine: data.engine || "",
       engineError: data.engineError || "",
+      gitEngine: data.gitEngine || "",
+      gitEngineError: data.gitEngineError || "",
       selectedId: data.workspaces[0]?.id || "",
       booted: true,
     });
   },
 }));
+export function capabilitiesFor(vcs: Vcs): Capabilities {
+  const all = useClient.getState().capabilities;
+  // Records written before Git support existed carry no engine; they are SVN.
+  const found = all?.[vcs === "git" ? "git" : "svn"];
+  if (!found) throw new Error("能力信息尚未加载，请重启应用。");
+  return found;
+}
 export function listen() {
   return bridge().onEvent((event) => {
     const state = useClient.getState();
@@ -198,9 +265,13 @@ export function listen() {
             : t,
         ),
       });
+    } else if (event.type === "memory") {
+      state.set({ memory: event.usage as MemoryUsage });
     } else if (event.type === "changed" || event.type === "activated") {
       const id = String(event.workspaceId || state.selectedId);
-      if (id && state.engine) void state.refresh(id).catch(() => {});
+      const workspace = state.workspaces.find((w) => w.id === id);
+      const ready = workspace?.vcs === "git" ? state.gitEngine : state.engine;
+      if (id && ready) void state.refresh(id).catch(() => {});
     } else if (event.type === "service-error") {
       state.set({ engineError: String(event.message) });
     }

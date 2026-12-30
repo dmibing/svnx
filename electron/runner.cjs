@@ -16,6 +16,7 @@ const codePage =
 const nativeEncoding =
   codePage === "65001" ? "utf8" : codePage ? "cp" + codePage : "gb18030";
 const iconv = require("iconv-lite");
+const { outputBudget } = require("./memory.cjs");
 class SvnError extends Error {
   constructor(message, code = "SVN", details = "") {
     super(message);
@@ -56,7 +57,7 @@ function run(
     signal,
     credentials,
     progress,
-    maxBytes = 128 * 1024 * 1024,
+    maxBytes = outputBudget(),
     timeout = 0,
   } = {},
 ) {
@@ -173,4 +174,10 @@ function run(
     });
   });
 }
-module.exports = { run, SvnError, decodeOutput, nativeEncoding };
+module.exports = {
+  run,
+  SvnError,
+  VcsError: SvnError,
+  decodeOutput,
+  nativeEncoding,
+};

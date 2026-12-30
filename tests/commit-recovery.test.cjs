@@ -8,7 +8,7 @@ const { pathToFileURL } = require("node:url");
 const { SvnService } = require("../electron/svn.cjs");
 test("own file commits can stale directory properties; selected-path sync preserves siblings and never commits", async () => {
   const temp = await fs.mkdtemp(
-    path.join(os.tmpdir(), "svnx-commit-recovery-"),
+    path.join(os.tmpdir(), "revx-commit-recovery-"),
   );
   const root = path.join(temp, "wc"),
     repo = path.join(temp, "repo"),

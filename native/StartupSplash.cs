@@ -50,7 +50,7 @@ internal sealed class StartupSplash : Form {
         bool clientAnimations = true;
         SystemParametersInfo(0x1042, 0, ref clientAnimations, 0); // SPI_GETCLIENTAREAANIMATION
         animate = clientAnimations && !(probe != null && testReducedMotion);
-        Text = "SVNX 正在启动";
+        Text = "RevX 正在启动";
         ClientSize = new Size(460, 244);
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
@@ -85,7 +85,7 @@ internal sealed class StartupSplash : Form {
         g.DrawImage(logo, 32, 26, 56, 56);
         using (var title = new Font("Segoe UI", 25, FontStyle.Bold))
         using (var text = new SolidBrush(Color.FromArgb(232, 232, 232))) {
-            g.DrawString("SVNX", title, text, 104, 32);
+            g.DrawString("RevX", title, text, 104, 32);
             using (var body = new Font("Microsoft YaHei UI", 11))
                 g.DrawString("正在启动，请稍候…", body, text, 32, 96);
         }

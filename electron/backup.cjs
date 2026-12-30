@@ -31,7 +31,12 @@ class BackupStore {
     const files = [];
     const walk = async (absolute) => {
       const relative = path.relative(root, absolute);
-      if (relative.split(path.sep).includes(".svn")) return;
+      if (
+        relative
+          .split(path.sep)
+          .some((part) => [".svn", ".git"].includes(part.toLowerCase()))
+      )
+        return;
       let stat;
       try {
         stat = await fs.lstat(absolute);

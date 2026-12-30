@@ -7,7 +7,7 @@ const { spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const { SvnService } = require("../electron/svn.cjs");
 test("stop tracking keeps modified and unversioned directory contents and requires a separate commit", async () => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-untrack-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-untrack-"));
   const root = path.join(temp, "wc"),
     repo = path.join(temp, "repo");
   const cli = (cmd, args, cwd) => {

@@ -2,7 +2,7 @@ import { _electron as electron, expect } from "@playwright/test";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-startup-"));
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-startup-"));
 let app;
 try {
   await fs.writeFile(
@@ -17,9 +17,9 @@ try {
     args: ["."],
     env: {
       ...process.env,
-      SVNX_TEST_DATA: temp,
-      SVNX_DEV_URL: "",
-      SVNX_STARTUP_SIGNAL: path.join(temp, "startup.ready"),
+      REVX_TEST_DATA: temp,
+      REVX_DEV_URL: "",
+      REVX_STARTUP_SIGNAL: path.join(temp, "startup.ready"),
     },
   });
   const main = await app.firstWindow();
@@ -132,11 +132,11 @@ try {
   expect(new Set(reducedPoses.map((pose) => pose.mouse)).size).toBe(4);
   expect(new Set(reducedPoses.map((pose) => pose.position)).size).toBe(1);
   await app.evaluate(() => globalThis.startupPreview.close());
-  const bootstrap = await main.evaluate(() => window.svnx.bootstrap());
+  const bootstrap = await main.evaluate(() => window.revx.bootstrap());
   await app.evaluate(({ ipcMain }, response) => {
     let calls = 0;
-    ipcMain.removeHandler("svnx:bootstrap");
-    ipcMain.handle("svnx:bootstrap", () =>
+    ipcMain.removeHandler("revx:bootstrap");
+    ipcMain.handle("revx:bootstrap", () =>
       ++calls <= 1
         ? { ok: false, error: { code: "SERVICE", message: "启动检查暂时失败" } }
         : response,
@@ -148,7 +148,7 @@ try {
   ).toBeVisible();
   await main.getByRole("button", { name: "重试启动", exact: true }).click();
   await expect(main.locator(".welcome")).toBeVisible();
-  const native = await fs.readFile("build/startup/SVNX.Startup.exe");
+  const native = await fs.readFile("build/startup/RevX.Startup.exe");
   expect(native.toString("ascii", 0, 2)).toBe("MZ");
   console.log(
     "PASS: startup before main window, animated loader, reduced motion, startup error retry, native launcher handoff",

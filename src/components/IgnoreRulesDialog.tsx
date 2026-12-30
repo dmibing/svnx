@@ -5,9 +5,10 @@ import { useEffect, useRef, useState } from "react";
 import Dialog from "./Dialog";
 import Select from "./Select";
 import type { Execute } from "./Operations";
-type Property = "svn:ignore" | "svn:global-ignores";
+import type { Capabilities } from "../types";
+type Property = "svn:ignore" | "svn:global-ignores" | "gitignore";
 type Rules = {
-  own: Record<Property, string>;
+  own: Record<string, string>;
   inherited: { source: string; value: string }[];
   fingerprint: string;
 };
@@ -22,18 +23,24 @@ export default function IgnoreRulesDialog({
   onClose,
   workspacePath,
   dark,
+  capabilities,
 }: {
   execute: Execute;
   onClose: () => void;
   workspacePath: string;
   dark: boolean;
+  capabilities: Capabilities;
 }) {
+  const scopes = capabilities.ignoreScopes;
+  const gitScope = scopes.length === 1 && scopes[0] === "gitignore";
   const [directory, setDirectory] = useState("");
   const [nodes, setNodes] = useState<
     { name: string; path: string; directory: boolean }[]
   >([]);
   const [data, setData] = useState<Rules | null>(null);
-  const [property, setProperty] = useState<Property>("svn:ignore");
+  const [property, setProperty] = useState<Property>(() =>
+    gitScope ? "gitignore" : "svn:ignore",
+  );
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -41,7 +48,7 @@ export default function IgnoreRulesDialog({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [discard, setDiscard] = useState(false);
   const sequence = useRef(0);
-  const dirty = !!data && value !== data.own[property];
+  const dirty = !!data && value !== (data.own[property] ?? "");
   const load = async (dir: string) => {
     setBusy(true);
     setError("");
@@ -55,7 +62,7 @@ export default function IgnoreRulesDialog({
       ]);
       setDirectory(dir);
       setData(rules as Rules);
-      setValue((rules as Rules).own[property]);
+      setValue((rules as Rules).own[property] ?? "");
       setNodes(children as typeof nodes);
     } catch (e) {
       setError((e as Error).message);
@@ -88,8 +95,12 @@ export default function IgnoreRulesDialog({
       if (generation !== sequence.current) return;
       if (save) {
         setData(result as Rules);
-        setValue((result as Rules).own[property]);
-        setMessage("已保存为目录属性变更，需要提交后才会共享到仓库。");
+        setValue((result as Rules).own[property] ?? "");
+        setMessage(
+          gitScope
+            ? "已写入 .gitignore，需要提交后才会共享到仓库。"
+            : "已保存为目录属性变更，需要提交后才会共享到仓库。",
+        );
       } else setPreview(result as Preview);
     } catch (e) {
       setError((e as Error).message);
@@ -100,7 +111,11 @@ export default function IgnoreRulesDialog({
   return (
     <Dialog
       title="忽略规则"
-      subtitle="以文本编辑 SVN 目录属性；每行一条规则，保存后仍需手动提交。"
+      subtitle={
+        gitScope
+          ? "以文本编辑所在目录的 .gitignore；每行一条规则，保存后仍需手动提交。"
+          : "以文本编辑 SVN 目录属性；每行一条规则，保存后仍需手动提交。"
+      }
       wide
       className="ignore-rules-modal"
       busy={busy}
@@ -155,28 +170,54 @@ export default function IgnoreRulesDialog({
         </div>
         <div className="ignore-editor">
           <label className="field-label">作用范围</label>
-          <Select
-            label="忽略规则作用范围"
-            className="select-full"
-            value={property}
-            disabled={busy || dirty || !data}
-            options={[
-              { value: "svn:ignore", label: "仅此目录" },
-              { value: "svn:global-ignores", label: "此目录及子目录" },
-            ]}
-            onValueChange={(p) => {
-              setProperty(p as Property);
-              setValue(data!.own[p as Property]);
-            }}
-          />
-          <p className="modal-note">
-            {property} · 按文件名匹配，支持 *、?、[abc]；不支持 Git 的路径、!
-            反向排除或 # 注释语法。已跟踪文件不受影响。
-          </p>
-          {property === "svn:global-ignores" && (
-            <p className="modal-note">
-              此属性按空白分隔规则，文件名中包含空格时请使用仅此目录规则。
+          {scopes.length === 1 ? (
+            <p className="git-scope-fixed">
+              {scopes[0] === "gitignore"
+                ? "此目录的 .gitignore"
+                : scopes[0] === "svn:ignore"
+                  ? "仅此目录"
+                  : scopes[0]}
             </p>
+          ) : (
+            <Select
+              label="忽略规则作用范围"
+              className="select-full"
+              value={property}
+              disabled={busy || dirty || !data}
+              options={scopes.map((scope) => ({
+                value: scope,
+                label:
+                  scope === "gitignore"
+                    ? "此目录的 .gitignore"
+                    : scope === "svn:ignore"
+                      ? "仅此目录"
+                      : scope === "svn:global-ignores"
+                        ? "此目录及子目录"
+                        : scope,
+              }))}
+              onValueChange={(p) => {
+                setProperty(p as Property);
+                setValue(data!.own[p] ?? "");
+              }}
+            />
+          )}
+          {gitScope ? (
+            <p className="modal-note">
+              .gitignore 语法：# 开头为注释，/ 锚定目录或路径，! 反向排除，
+              末尾 / 仅匹配目录。已跟踪文件不受影响。
+            </p>
+          ) : (
+            <>
+              <p className="modal-note">
+                {property} · 按文件名匹配，支持 *、?、[abc]；不支持 Git
+                的路径、! 反向排除或 # 注释语法。已跟踪文件不受影响。
+              </p>
+              {property === "svn:global-ignores" && (
+                <p className="modal-note">
+                  此属性按空白分隔规则，文件名中包含空格时请使用仅此目录规则。
+                </p>
+              )}
+            </>
           )}
           <Theme
             className="ignore-input-theme"
@@ -198,7 +239,11 @@ export default function IgnoreRulesDialog({
                 setValue(e.target.value);
                 setMessage("");
               }}
-              placeholder={"bin\nobj\nnode_modules\n*.user"}
+              placeholder={
+                gitScope
+                  ? "node_modules/\ndist/\n*.log\n# 构建产物"
+                  : "bin\nobj\nnode_modules\n*.user"
+              }
             />
           </Theme>
           <div className="ignore-editor-actions">
@@ -212,7 +257,7 @@ export default function IgnoreRulesDialog({
             <button
               className="button"
               disabled={busy || !dirty}
-              onClick={() => setValue(data!.own[property])}
+              onClick={() => setValue(data!.own[property] ?? "")}
             >
               放弃修改
             </button>
@@ -283,7 +328,9 @@ export default function IgnoreRulesDialog({
       </div>
       <div className="modal-footer">
         <span className="modal-note">
-          清空内容并保存会删除此目录上的对应属性，不会删除本地文件。
+          {gitScope
+            ? "保存后写入此目录的 .gitignore，不会删除本地文件。"
+            : "清空内容并保存会删除此目录上的对应属性，不会删除本地文件。"}
         </span>
         <button
           className="button primary"

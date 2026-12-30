@@ -22,7 +22,7 @@ function cli(command, args, cwd) {
 const exec = (method, params = {}) =>
   service.execute(method, { workspaceId: "test", ...params });
 before(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-test-"));
+  directory = await fs.mkdtemp(path.join(os.tmpdir(), "revx-test-"));
   root = path.join(directory, "工作副本 @ one");
   other = path.join(directory, "other");
   const repo = path.join(directory, "repo");
@@ -312,6 +312,34 @@ test("scheduler serializes overlapping roots and supports queued cancellation", 
   await Promise.resolve();
   unblock();
   await d;
+});
+
+test("ai context summarises working copy changes and honours selection", async () => {
+  await fs.writeFile(path.join(root, "ai-context.txt"), "before\n");
+  await exec("add", { paths: ["ai-context.txt"] });
+  const plan = await exec("commitPlan", { paths: ["ai-context.txt"] });
+  await exec("commit", {
+    paths: plan.paths,
+    fingerprint: plan.fingerprint,
+    message: "AI 上下文基线",
+  });
+  await fs.appendFile(path.join(root, "ai-context.txt"), "after\n");
+  await fs.writeFile(path.join(root, "ai-untracked.txt"), "untracked\n");
+  // A missing file must not cost the whole context its diff.
+  await fs.rm(path.join(root, "other.txt"));
+  const context = await exec("aiContext");
+  assert.equal(context.source, "working");
+  assert.equal(context.truncated, false);
+  assert.ok(context.files >= 3);
+  assert.match(context.text, /# 变更概览/);
+  assert.match(context.text, /ai-context\.txt/);
+  assert.match(context.text, /ai-untracked\.txt/);
+  assert.match(context.text, /other\.txt/);
+  assert.match(context.text, /\+after/);
+  assert.equal(context.bytes, Buffer.byteLength(context.text));
+  const selected = await exec("aiContext", { paths: ["ai-context.txt"] });
+  assert.equal(selected.files, 1);
+  assert.ok(!selected.text.includes("ai-untracked.txt"));
 });
 
 test("direct delete skips backups while normal delete keeps them", async () => {

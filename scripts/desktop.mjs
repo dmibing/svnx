@@ -8,7 +8,7 @@ await server.listen();
 const devUrl = new URL(server.resolvedUrls.local[0]).origin;
 const child = spawn(electron, ["."], {
   stdio: "inherit",
-  env: { ...process.env, SVNX_DEV_URL: devUrl },
+  env: { ...process.env, REVX_DEV_URL: devUrl },
   windowsHide: false,
 });
 child.on("exit", async (code) => {

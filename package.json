@@ -1,8 +1,8 @@
 {
-  "name": "svnx",
-  "version": "0.1.24",
+  "name": "revx",
+  "version": "0.2.0",
   "private": true,
-  "description": "A focused Subversion desktop client",
+  "description": "A focused Subversion and Git desktop client",
   "main": "electron/main.cjs",
   "scripts": {
     "start": "node scripts/desktop.mjs",
@@ -14,14 +14,14 @@
     "test": "node --test tests/*.test.cjs",
     "test:desktop": "npm run build && npm run build:portable-splash && node tests/desktop.mjs && node tests/desktop-tree.mjs && node tests/desktop-history.mjs && node tests/desktop-cat.mjs && node tests/desktop-software-update.mjs && node tests/desktop-layout.mjs && node tests/desktop-commit-recovery.mjs && node tests/desktop-merge.mjs && node tests/native-startup.mjs && node tests/desktop-startup.mjs",
     "build:icons": "node scripts/icons.mjs",
-    "dist": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "dist": "npm run build && node scripts/release-channel.cjs && electron-builder --win nsis --x64 --publish never",
     "format": "prettier --write src electron scripts tests",
     "build:portable-splash": "powershell -NoProfile -File scripts/build-native-splash.ps1",
-    "dist:portable": "npm run build && npm run build:portable-splash && node scripts/build-portable.cjs",
+    "dist:portable": "npm run build && npm run build:portable-splash && node scripts/release-channel.cjs && node scripts/build-portable.cjs",
     "prestart": "node scripts/file-icons.mjs",
     "predev": "node scripts/file-icons.mjs",
     "predesktop": "node scripts/file-icons.mjs",
-    "dist:installer": "npm run build && electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist",
+    "dist:installer": "npm run build && node scripts/release-channel.cjs && electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist",
     "dist:all": "npm run dist:portable && npm run dist:installer",
     "release:audit": "node scripts/audit-release.cjs",
     "release:publish": "node scripts/publish-release.cjs"
@@ -61,8 +61,8 @@
     "vite": "^6.0.5"
   },
   "build": {
-    "appId": "com.svnx.desktop",
-    "productName": "SVNX",
+    "appId": "com.revx.desktop",
+    "productName": "RevX",
     "directories": {
       "output": "release"
     },
@@ -88,24 +88,24 @@
       "perMachine": false,
       "deleteAppDataOnUninstall": false
     },
-    "artifactName": "SVNX-Setup-${version}-${arch}.exe",
+    "artifactName": "RevX-Setup-${version}-${arch}.exe",
     "portable": {
-      "artifactName": "SVNX-${version}-win-${arch}-portable.exe",
+      "artifactName": "RevX-${version}-win-${arch}-portable.exe",
       "requestExecutionLevel": "user"
     },
     "publish": [
       {
         "provider": "github",
-        "owner": "dmibing",
+        "owner": "owner",
         "repo": "svnx",
         "releaseType": "release"
       }
     ]
   },
-  "author": "SVNX contributors",
+  "author": "RevX contributors",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/dmibing/svnx.git"
+    "url": "https://github.com/owner/svnx.git"
   }
 }

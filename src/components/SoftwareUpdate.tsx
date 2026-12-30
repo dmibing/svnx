@@ -15,7 +15,7 @@ export default function SoftwareUpdate() {
         : previous,
     );
   useEffect(() => {
-    if (!window.svnx) return;
+    if (!window.revx) return;
     let active = true;
     const remove = bridge().onEvent((event) => {
       if (event.type === "software-update" && active)

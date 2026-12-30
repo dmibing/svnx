@@ -7,7 +7,7 @@ const { spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const { SvnService } = require("../electron/svn.cjs");
 test("combined untrack-and-ignore keeps files, handles Chinese literal names and multiple parents without replacing old rules", async () => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-untrack-ignore-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-untrack-ignore-"));
   const root = path.join(temp, "wc"),
     repo = path.join(temp, "repo");
   const cli = (cmd, args) => {

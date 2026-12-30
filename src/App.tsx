@@ -32,9 +32,16 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
-import { useClient, bridge, unwrap, run, listen } from "./client";
+import {
+  useClient,
+  bridge,
+  unwrap,
+  run,
+  listen,
+  capabilitiesFor,
+} from "./client";
 import type { FileEntry, Credentials } from "./types";
-import { operationNames, errorHints } from "./i18n/zh-CN";
+import { operationNames, errorHints, vcsNames } from "./i18n/zh-CN";
 import FilesPanel from "./components/FilesPanel";
 import DiffView from "./components/DiffView";
 import HistoryFilesPanel from "./components/HistoryFilesPanel";
@@ -48,6 +55,10 @@ import {
   AuthDialog,
 } from "./components/ShellDialogs";
 import Dialog from "./components/Dialog";
+import AiDialog from "./components/AiDialog";
+import CloneDialog from "./components/CloneDialog";
+import { resolveThemeId, isDarkTheme } from "./themes";
+import { askAi } from "./ai";
 const IgnoreRulesDialog = lazy(() => import("./components/IgnoreRulesDialog"));
 import { filterFiles, isVersionedChange, isCommittable } from "./file-filter";
 export default function App() {
@@ -60,15 +71,20 @@ export default function App() {
       tasks,
       engine,
       engineError,
+      gitEngine,
+      gitEngineError,
+      memory,
       booted,
     } = state;
   const current = workspaces.find((w) => w.id === selectedId) || null,
     changes = files[selectedId] || [];
+  const caps = current ? capabilitiesFor(current.vcs) : null,
+    ready = current?.vcs === "git" ? !!gitEngine : !!engine;
   const [systemDark, setSystemDark] = useState(
       matchMedia("(prefers-color-scheme: dark)").matches,
     ),
     [sidebarCollapsed, setSidebarCollapsed] = useState(
-      () => localStorage.getItem("svnx.sidebarCollapsed") === "true",
+      () => localStorage.getItem("revx.sidebarCollapsed") === "true",
     ),
     [view, setView] = useState<"changes" | "history">("changes"),
     [selected, setSelected] = useState<FileEntry | null>(null),
@@ -93,8 +109,7 @@ export default function App() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     dragging = useRef(false),
     refreshLock = useRef(false);
-  const dark =
-    settings.theme === "dark" || (settings.theme === "system" && systemDark);
+  const dark = isDarkTheme(settings.theme, systemDark);
   const visibleChanges = filterFiles(changes, query, filter);
   const clean =
     !changes.some(isVersionedChange) &&
@@ -106,7 +121,7 @@ export default function App() {
   const visibleCount = visibleChanges.filter(isVersionedChange).length;
   const commitFiles = (
     checked.length ? changes.filter((f) => checked.includes(f.path)) : changes
-  ).filter(isCommittable);
+  ).filter((file) => isCommittable(file, current?.vcs));
   const active = selected
     ? visibleChanges.find((f) => f.path === selected.path) ||
       (selected.status === "normal" ? selected : visibleChanges[0] || null)
@@ -121,7 +136,9 @@ export default function App() {
     : incoming?.error
       ? `自动检测失败：${incoming.error}${incoming.checkedAt ? "；显示上次成功检测的数量" : ""}`
       : incoming?.checkedAt
-        ? `待更新 ${incoming.count || 0} 个路径；上次检测 ${new Date(incoming.checkedAt).toLocaleTimeString("zh-CN")}，每 ${settings.updateCheckMinutes} 分钟检测。此数量不代表所有目录基础版本已同步。`
+        ? current?.vcs === "git"
+          ? `落后远端 ${incoming.behind ?? incoming.count ?? 0} 个提交，领先 ${incoming.ahead ?? 0} 个；上次检测 ${new Date(incoming.checkedAt).toLocaleTimeString("zh-CN")}，每 ${settings.updateCheckMinutes} 分钟检测。`
+          : `待更新 ${incoming.count || 0} 个路径；上次检测 ${new Date(incoming.checkedAt).toLocaleTimeString("zh-CN")}，每 ${settings.updateCheckMinutes} 分钟检测。此数量不代表所有目录基础版本已同步。`
         : "正在检测远端更新";
   const onError = useCallback((e: Error & { code?: string }) => {
     if (e.code === "CANCELLED") return;
@@ -133,7 +150,7 @@ export default function App() {
     timer.current = setTimeout(() => setToast(""), 3500);
   };
   const refresh = useCallback(async () => {
-    if (!selectedId || refreshLock.current || !engine) return;
+    if (!selectedId || refreshLock.current || !ready) return;
     refreshLock.current = true;
     setRefreshing(true);
     try {
@@ -144,7 +161,7 @@ export default function App() {
       refreshLock.current = false;
       setRefreshing(false);
     }
-  }, [selectedId, engine, onError]);
+  }, [selectedId, ready, onError]);
   const execute: Execute = async (method, params = {}) => {
     const payload = { workspaceId: selectedId, ...params };
     try {
@@ -204,11 +221,11 @@ export default function App() {
   };
   useEffect(() => {
     void state.initialize().catch(onError);
-    if (!window.svnx) return;
+    if (!window.revx) return;
     return listen();
   }, []);
   useEffect(() => {
-    if (booted || error) window.svnx?.startupReady();
+    if (booted || error) window.revx?.startupReady();
   }, [booted, error]);
   useEffect(() => {
     setSelected(null);
@@ -220,10 +237,13 @@ export default function App() {
     setHistoryScope("");
     setError(null);
     if (selectedId) void refresh();
-  }, [selectedId, engine]);
+  }, [selectedId, engine, gitEngine]);
   useEffect(() => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-  }, [dark]);
+    document.documentElement.dataset.theme = resolveThemeId(
+      settings.theme,
+      systemDark,
+    );
+  }, [settings.theme, systemDark]);
   useEffect(() => {
     setListWidth(settings.listWidth);
   }, [settings.listWidth]);
@@ -341,11 +361,17 @@ export default function App() {
     if (!current) return;
     const paths = checked.length ? checked : active ? [active.path] : [];
     if (
-      kind === "ignoreRules" ||
-      kind === "browse" ||
-      kind === "cleanup" ||
-      kind === "backups" ||
-      kind === "remove"
+      [
+        "ignoreRules",
+        "browse",
+        "cleanup",
+        "backups",
+        "remove",
+        "ai",
+        "branch",
+        "stash",
+        "push",
+      ].includes(kind)
     ) {
       setModal({ kind, paths: [] });
       return;
@@ -397,7 +423,7 @@ export default function App() {
       <main className="startup-screen" role="status" aria-live="polite">
         <div className="startup-brand">
           <img src="./brand.png" alt="" />
-          <span>SVNX</span>
+          <span>RevX</span>
         </div>
         <p>{error ? "启动未完成" : "正在初始化工作区…"}</p>
         {error ? (
@@ -431,7 +457,7 @@ export default function App() {
               aria-controls="workspace-sidebar"
               onClick={() => {
                 setSidebarCollapsed(false);
-                localStorage.setItem("svnx.sidebarCollapsed", "false");
+                localStorage.setItem("revx.sidebarCollapsed", "false");
               }}
             >
               <PanelLeftOpen size={17} />
@@ -454,15 +480,15 @@ export default function App() {
                 aria-controls="workspace-sidebar"
                 onClick={() => {
                   setSidebarCollapsed(true);
-                  localStorage.setItem("svnx.sidebarCollapsed", "true");
+                  localStorage.setItem("revx.sidebarCollapsed", "true");
                 }}
               >
                 <PanelLeftClose size={16} />
               </button>
               <button
                 className="icon-button"
-                title="打开已有工作副本"
-                disabled={!engine}
+                title="打开已有项目"
+                disabled={!engine && !gitEngine}
                 onClick={openWorkspace}
               >
                 <Plus size={15} />
@@ -484,6 +510,7 @@ export default function App() {
               >
                 <FolderOpen size={17} />
                 <span>{w.name}</span>
+                <span className="vcs-badge">{vcsNames[w.vcs] || "SVN"}</span>
                 <span className="count">
                   {files[w.id]
                     ? files[w.id].filter(isVersionedChange).length || (
@@ -496,11 +523,19 @@ export default function App() {
           </nav>
           <button
             className="checkout-link"
-            disabled={!engine}
+            disabled={!engine && !gitEngine}
             onClick={openWorkspace}
           >
             <FolderOpen size={14} />
-            打开已有工作副本
+            打开已有项目
+          </button>
+          <button
+            className="checkout-link"
+            disabled={!gitEngine}
+            onClick={() => setModal({ kind: "clone", paths: [] })}
+          >
+            <Plus size={14} />
+            克隆 Git 仓库
           </button>
           <button
             className="checkout-link"
@@ -508,7 +543,7 @@ export default function App() {
             onClick={() => setModal({ kind: "checkout", paths: [] })}
           >
             <Plus size={14} />
-            检出工作副本
+            检出 SVN 工作副本
           </button>
           <div className="sidebar-bottom">
             <button
@@ -521,7 +556,7 @@ export default function App() {
             <div className="sidebar-footer">
               <span className="sidebar-brand">
                 <img src="./brand.png" alt="" aria-hidden="true" />
-                SVNX
+                RevX
               </span>
               <span className="sidebar-version-actions">
                 <span>{version}</span>
@@ -540,22 +575,24 @@ export default function App() {
         <main className="main">
           {!current ? (
             <div className="welcome">
-              <img src="./brand.png" alt="SVNX" />
-              <h1>打开你的工作副本</h1>
+              <img src="./brand.png" alt="RevX" />
+              <h1>打开你的项目</h1>
               <p>检查变更，浏览差异，让每次提交清晰有序。</p>
-              {!window.svnx ? (
+              {!window.revx ? (
                 <p className="inline-warning">
-                  当前为浏览器预览。请使用 Electron 桌面客户端操作 SVN。
+                  当前为浏览器预览。请使用 Electron 桌面客户端操作 SVN 或 Git。
                 </p>
-              ) : engineError ? (
+              ) : !engine && !gitEngine ? (
                 <div className="welcome-warning">
                   <AlertTriangle size={18} />
-                  <span>{engineError}</span>
+                  <span>
+                    {engineError || gitEngineError || "未检测到 SVN 或 Git"}
+                  </span>
                   <button
                     className="button"
                     onClick={() => setModal({ kind: "settings", paths: [] })}
                   >
-                    配置 SVN
+                    配置引擎
                   </button>
                 </div>
               ) : (
@@ -566,19 +603,27 @@ export default function App() {
                     onClick={openWorkspace}
                   >
                     <FolderOpen size={15} />
-                    打开已有工作副本
+                    打开已有项目
                   </button>
                   <button
                     className="button"
-                    disabled={!booted}
+                    disabled={!booted || !gitEngine}
+                    onClick={() => setModal({ kind: "clone", paths: [] })}
+                  >
+                    <Plus size={15} />
+                    克隆 Git 仓库
+                  </button>
+                  <button
+                    className="button"
+                    disabled={!booted || !engine}
                     onClick={() => setModal({ kind: "checkout", paths: [] })}
                   >
                     <Plus size={15} />
-                    从仓库检出
+                    检出 SVN 工作副本
                   </button>
                 </div>
               )}
-              <small>所有 SVN 操作在本机执行，密码不会写入应用设置。</small>
+              <small>所有版本库操作在本机执行，密码不会写入应用设置。</small>
             </div>
           ) : (
             <>
@@ -589,12 +634,24 @@ export default function App() {
                   </div>
                   <h1>
                     {view === "changes" ? "本地变更" : "版本历史"}
-                    <span
-                      className="revision"
-                      title="工作副本根目录的基础版本；文件可能处于不同版本，此处不代表仓库最新版本。"
-                    >
-                      根目录 r{current.revision}
-                    </span>
+                    {current.vcs === "git" ? (
+                      <span
+                        className="revision"
+                        title={`HEAD ${current.head || ""}${current.detached ? "（游离状态）" : ""}`}
+                      >
+                        {current.detached
+                          ? "游离 HEAD"
+                          : current.branch || "未知分支"}
+                        {current.head ? ` · ${current.head.slice(0, 7)}` : ""}
+                      </span>
+                    ) : (
+                      <span
+                        className="revision"
+                        title="工作副本根目录的基础版本；文件可能处于不同版本，此处不代表仓库最新版本。"
+                      >
+                        根目录 r{current.revision}
+                      </span>
+                    )}
                   </h1>
                   <div className="workspace-path" title={current.path}>
                     <Folder size={12} />
@@ -624,10 +681,32 @@ export default function App() {
                   </div>
                 </div>
                 <div className="workspace-actions">
+                  {caps?.branches && (
+                    <button
+                      className="button"
+                      title="切换、创建、删除分支，或把分支合并到当前分支"
+                      disabled={!ready}
+                      onClick={() => setModal({ kind: "branch", paths: [] })}
+                    >
+                      <GitBranch size={15} />
+                      分支
+                    </button>
+                  )}
+                  {caps?.remote && (
+                    <button
+                      className="button"
+                      title="推送当前分支到远端"
+                      disabled={!ready}
+                      onClick={() => setModal({ kind: "push", paths: [] })}
+                    >
+                      <ArrowUpFromLine size={15} />
+                      推送
+                    </button>
+                  )}
                   <button
                     className="button"
                     title={updateHint}
-                    disabled={!engine}
+                    disabled={!ready}
                     onClick={() => setModal({ kind: "update", paths: [""] })}
                   >
                     <ArrowDownToLine size={15} />
@@ -650,7 +729,7 @@ export default function App() {
                   </button>
                   <button
                     className="button primary"
-                    disabled={!engine || !commitFiles.length}
+                    disabled={!ready || !commitFiles.length}
                     onClick={openCommit}
                   >
                     <ArrowUpFromLine size={15} />
@@ -675,6 +754,43 @@ export default function App() {
                       role="menu"
                       aria-label="工作副本操作"
                     >
+                      <button
+                        role="menuitem"
+                        onClick={(e) => {
+                          e.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open");
+                          setModal({ kind: "ai", paths: [] });
+                        }}
+                      >
+                        AI 审核当前变更
+                      </button>
+                      {caps?.branches && (
+                        <button
+                          role="menuitem"
+                          onClick={(e) => {
+                            e.currentTarget
+                              .closest("details")
+                              ?.removeAttribute("open");
+                            setModal({ kind: "branch", paths: [] });
+                          }}
+                        >
+                          分支管理
+                        </button>
+                      )}
+                      {caps?.stash && (
+                        <button
+                          role="menuitem"
+                          onClick={(e) => {
+                            e.currentTarget
+                              .closest("details")
+                              ?.removeAttribute("open");
+                            setModal({ kind: "stash", paths: [] });
+                          }}
+                        >
+                          暂存修改
+                        </button>
+                      )}
                       <button
                         role="menuitem"
                         onClick={(e) => {
@@ -766,6 +882,7 @@ export default function App() {
                   <div style={{ display: comparison ? "none" : "contents" }}>
                     <HistoryView
                       key={`${current.id}:${historyScope}`}
+                      capabilities={caps!}
                       workspace={current}
                       scope={historyScope}
                       onRestore={(revision) =>
@@ -791,6 +908,7 @@ export default function App() {
                         />
                       ) : (
                         <FilesPanel
+                          capabilities={caps!}
                           files={changes}
                           selected={active?.path || ""}
                           checked={checked}
@@ -837,6 +955,7 @@ export default function App() {
                     <section className="diff-panel">
                       <DiffView
                         key={current.id}
+                        capabilities={caps!}
                         workspace={current}
                         file={comparison ? null : active}
                         dark={dark}
@@ -968,7 +1087,7 @@ export default function App() {
               <PanelBottom size={13} />
               任务记录<span>{tasks.length}</span>
             </button>
-            {!window.svnx && <span className="demo-footer">浏览器预览</span>}
+            {!window.revx && <span className="demo-footer">浏览器预览</span>}
             {(settings.statusCat ?? true) && (
               <StatusCat
                 quiet={Boolean(
@@ -989,6 +1108,26 @@ export default function App() {
                   ? engine.match(/\d+\.\d+(?:\.\d+)?/)?.[0] || engine
                   : "未检测到"}
               </span>
+              <span
+                className="footer-engine-status"
+                title={gitEngine || gitEngineError || "未检测到 Git"}
+              >
+                <span
+                  className={gitEngine ? "status-dot" : "status-dot offline"}
+                />
+                Git{" "}
+                {gitEngine
+                  ? gitEngine.match(/\d+\.\d+(?:\.\d+)?/)?.[0] || gitEngine
+                  : "未检测到"}
+              </span>
+              {memory && (
+                <span
+                  className="footer-engine-status footer-memory"
+                  title={`后台服务内存 ${(memory.rss / 1048576).toFixed(0)} MB；堆 ${(memory.heapUsed / 1048576).toFixed(0)} MB / 上限 ${(memory.heapLimit / 1048576).toFixed(0)} MB`}
+                >
+                  内存 {(memory.rss / 1048576).toFixed(0)} MB
+                </span>
+              )}
               <button
                 title="切换主题"
                 onClick={() => {
@@ -1048,6 +1187,7 @@ export default function App() {
           }
         >
           <IgnoreRulesDialog
+            capabilities={caps!}
             dark={dark}
             workspacePath={current.path}
             execute={execute}
@@ -1063,15 +1203,15 @@ export default function App() {
         />
       )}
       {modal?.kind === "help" && (
-        <Dialog title="关于 SVNX" onClose={closeModal}>
+        <Dialog title="关于 RevX" onClose={closeModal}>
           <div className="help-brand">
-            <img src="./brand.png" alt="SVNX" className="app-icon" />
-            <strong>svnx</strong>
+            <img src="./brand.png" alt="RevX" className="app-icon" />
+            <strong>revx</strong>
             <span>{version}</span>
           </div>
           <p className="modal-caption">
-            Windows 优先的 Subversion
-            客户端。支持本地变更、提交、更新、历史、差异、属性、锁和冲突处理。
+            Windows 优先的 SVN 与 Git
+            客户端。支持本地变更、提交、更新、历史、差异、分支、暂存和冲突处理，并可选用 AI 生成提交说明与审核变更。
           </p>
           <div className="help-shortcuts">
             <span>
@@ -1088,7 +1228,7 @@ export default function App() {
             </span>
           </div>
           <p className="modal-note">
-            工作副本记录可移除，本地目录不会删除。分支、标签和合并将在后续版本提供。
+            项目记录可移除，本地目录不会删除。Git 模式支持分支与合并；SVN 模式暂不提供分支、标签和合并。
           </p>
           <footer>
             <button className="button primary" onClick={closeModal}>
@@ -1097,9 +1237,23 @@ export default function App() {
           </footer>
         </Dialog>
       )}
+      {modal?.kind === "ai" && current && (
+        <AiDialog
+          workspaceId={current.id}
+          workspaceName={current.name}
+          onClose={closeModal}
+        />
+      )}
+      {modal?.kind === "clone" && (
+        <CloneDialog
+          execute={execute}
+          onClose={closeModal}
+          onError={onError}
+        />
+      )}
       {modal &&
         current &&
-        !["settings", "checkout", "help", "ignoreRules"].includes(
+        !["settings", "checkout", "help", "ignoreRules", "ai", "clone"].includes(
           modal.kind,
         ) && (
           <Operations
@@ -1107,8 +1261,16 @@ export default function App() {
             kind={modal.kind}
             initialRevision={modal.revision}
             workspace={current}
+            capabilities={caps!}
             paths={modal.paths}
             execute={execute}
+            onGenerateMessage={async () =>
+              (
+                await askAi("commitMessage", current.id, {
+                  paths: modal.paths,
+                })
+              ).text
+            }
             onClose={closeModal}
             onError={onError}
             onSelect={(f) => {

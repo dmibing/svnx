@@ -25,12 +25,14 @@ userData/
 user-data/
 sessionData/
 session-data/
-svnx-dev-*/
-svnx-diff-*/
-svnx-desktop-*/
+revx-dev-*/
+revx-diff-*/
+revx-desktop-*/
 .DS_Store
 Thumbs.db
 
 /public/file-icons/
 /src/generated/file-icons.json
 /build/startup/
+# Release channel baked in at build time from REVX_RELEASE_REPO; never committed.
+/electron/release-channel.json

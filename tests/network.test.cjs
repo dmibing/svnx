@@ -8,7 +8,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { run } = require("../electron/runner.cjs");
 test("svnserve authentication uses stdin and never caches supplied passwords", async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-auth-"));
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "revx-auth-"));
   let server;
   try {
     const repo = path.join(directory, "repo");
@@ -19,7 +19,7 @@ test("svnserve authentication uses stdin and never caches supplied passwords", a
     const secret = randomUUID();
     await fs.writeFile(
       path.join(repo, "conf", "svnserve.conf"),
-      "[general]\nanon-access = none\nauth-access = write\npassword-db = passwd\nrealm = svnx-integration\n",
+      "[general]\nanon-access = none\nauth-access = write\npassword-db = passwd\nrealm = revx-integration\n",
     );
     await fs.writeFile(
       path.join(repo, "conf", "passwd"),

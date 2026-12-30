@@ -15,19 +15,36 @@ const path = require("node:path");
 const os = require("node:os");
 const { randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
-const { schemas, revision } = require("./contracts.cjs");
+const { schemasFor, revision, capabilities, aiRequest } = require("./contracts.cjs");
+const { limits } = require("./memory.cjs");
+const { themes } = require("./themes.json");
 const { SoftwareUpdate, RELEASE_URL } = require("./software-update.cjs");
+
+// Bound V8 heap for every process this app starts; the worker gets its own cap.
+app.commandLine.appendSwitch(
+  "js-flags",
+  `--max-old-space-size=${limits.rendererHeapMb} --expose-gc`,
+);
+
 let softwareUpdate,
   installingUpdate = false;
+// Electron only understands light, dark and system; every custom theme maps to
+// the appearance it was designed for.
+const themeAppearance = new Map(themes.map((theme) => [theme.id, theme.appearance]));
+function applyTheme(id) {
+  const appearance = themeAppearance.get(id) || "system";
+  nativeTheme.themeSource = appearance === "system" ? "system" : appearance;
+}
+
 // Separate Chromium caches when multiple development instances are running.
-if (process.env.SVNX_DEV_URL) {
+if (process.env.REVX_DEV_URL) {
   const sessionDirectory = fsSync.mkdtempSync(
-    path.join(os.tmpdir(), "svnx-dev-"),
+    path.join(os.tmpdir(), "revx-dev-"),
   );
   app.setPath("sessionData", sessionDirectory);
 }
 let window, worker, config, configFile, checkoutDirectory;
-const startupSignal = process.env.SVNX_STARTUP_SIGNAL;
+const startupSignal = process.env.REVX_STARTUP_SIGNAL;
 let startupCompleted = false;
 function completeStartup() {
   if (startupCompleted) return;
@@ -36,7 +53,7 @@ function completeStartup() {
   if (startupSignal && path.basename(startupSignal) === "startup.ready")
     fsSync.writeFileSync(startupSignal, "ready");
 }
-ipcMain.on("svnx:startup-ready", (event) => {
+ipcMain.on("revx:startup-ready", (event) => {
   if (startupCompleted || !window || event.sender !== window.webContents)
     return;
   window.show();
@@ -64,18 +81,24 @@ const readMethods = new Set([
   "backups",
   "commitPlan",
   "revertPlan",
+  "branches",
+  "stashList",
+  "aiContext",
 ]);
 const defaults = {
   statusCat: true,
   theme: "system",
   listWidth: 330,
   svnPath: "svn",
+  gitPath: "git",
   externalTool: "",
   locale: "zh-CN",
   autoCheckUpdates: true,
   updateCheckMinutes: 5,
+  aiBaseUrl: "",
+  aiModel: "",
 };
-let updateCheckTimer;
+let updateCheckTimer, memoryTimer;
 const incomingUpdates = {};
 const checkingUpdates = new Set();
 async function checkIncoming(workspace) {
@@ -113,9 +136,22 @@ function scheduleUpdateChecks() {
   updateCheckTimer.unref();
   void checkAll();
 }
+// Report worker memory so the status bar can show it and the worker can scale
+// its own budgets down before the heap limit is reached.
+function scheduleMemoryReports() {
+  clearInterval(memoryTimer);
+  memoryTimer = setInterval(async () => {
+    try {
+      broadcast({ type: "memory", usage: await rpc("$memory") });
+    } catch {
+      /* The worker restarts with the app; a missed sample is harmless. */
+    }
+  }, 15000);
+  memoryTimer.unref();
+}
 function broadcast(data) {
   if (window && !window.isDestroyed())
-    window.webContents.send("svnx:event", data);
+    window.webContents.send("revx:event", data);
 }
 async function save() {
   const text = JSON.stringify(config, null, 2);
@@ -145,7 +181,13 @@ function watch(w) {
   let timer;
   try {
     const handle = fsSync.watch(w.path, { recursive: true }, (_, filename) => {
-      if (filename?.split(/[\\/]/).includes(".svn")) return;
+      // Repository metadata changes constantly while commands run.
+      if (
+        filename
+          ?.split(/[\\/]/)
+          .some((part) => [".svn", ".git"].includes(part.toLowerCase()))
+      )
+        return;
       clearTimeout(timer);
       timer = setTimeout(
         () => broadcast({ type: "changed", workspaceId: w.id }),
@@ -168,7 +210,11 @@ async function register(data) {
   const existing = config.workspaces.find(
     (w) => w.path.toLowerCase() === data.path.toLowerCase(),
   );
-  const w = { ...data, id: existing?.id || randomUUID() };
+  const w = {
+    ...data,
+    vcs: data.vcs === "git" ? "git" : "svn",
+    id: existing?.id || randomUUID(),
+  };
   config.workspaces = [...config.workspaces.filter((x) => x.id !== w.id), w];
   await rpc("$register", w);
   watch(w);
@@ -201,8 +247,20 @@ function handle(channel, callback) {
     }
   });
 }
+const aiPrompts = {
+  commitMessage: {
+    system:
+      "你是版本控制助手。根据提供的变更概览与差异，输出一条简洁的中文提交说明。只输出提交说明本身：首行不超过 50 个字，说明做了什么以及为什么；需要时用空行分隔正文要点。不要输出解释、代码块标记或引号。",
+    user: (context) => `请为以下变更生成提交说明。\n\n${context.text}`,
+  },
+  review: {
+    system:
+      "你是严谨的代码审核助手。审核提供的变更，指出真实缺陷、风险与遗漏，按严重程度排序，用中文输出简短要点，每条一行并注明文件路径。如果没有发现问题，明确说明未发现阻塞性问题，并给出最多三条改进建议。不要复述差异全文。",
+    user: (context) => `请审核以下变更。\n\n${context.text}`,
+  },
+};
 async function setup() {
-  const dataRoot = process.env.SVNX_TEST_DATA || app.getPath("userData");
+  const dataRoot = process.env.REVX_TEST_DATA || app.getPath("userData");
   await fs.mkdir(dataRoot, { recursive: true });
   configFile = path.join(dataRoot, "settings.json");
   try {
@@ -213,9 +271,18 @@ async function setup() {
   } catch {
     config = { version: 1, settings: { ...defaults }, workspaces: [] };
   }
+  // Workspaces recorded before Git support existed are Subversion working copies.
+  config.workspaces = config.workspaces.map((w) => ({
+    ...w,
+    vcs: w.vcs === "git" ? "git" : "svn",
+  }));
   worker = utilityProcess.fork(path.join(__dirname, "worker.cjs"), [], {
     stdio: "pipe",
-    serviceName: "SVNX Subversion",
+    serviceName: "RevX 版本库服务",
+    execArgv: [
+      `--max-old-space-size=${limits.workerHeapMb}`,
+      "--expose-gc",
+    ],
   });
   worker.on("message", (m) => {
     if (m.type) {
@@ -233,7 +300,7 @@ async function setup() {
     worker = null;
     for (const r of pending.values())
       r.reject(
-        Object.assign(new Error("SVN 后台服务已退出，请重启并刷新工作副本"), {
+        Object.assign(new Error("后台服务已退出，请重启并刷新工作副本"), {
           code: "SERVICE",
         }),
       );
@@ -244,25 +311,39 @@ async function setup() {
     });
   });
   await rpc("$init", {
-    executable: config.settings.svnPath,
+    svnExecutable: config.settings.svnPath,
+    gitExecutable: config.settings.gitPath,
     backupDirectory: path.join(dataRoot, "backups"),
     workspaces: config.workspaces,
   });
   for (const w of config.workspaces) watch(w);
-  nativeTheme.themeSource = config.settings.theme;
-  handle("svnx:bootstrap", async () => {
-    let engine, engineError;
+  applyTheme(config.settings.theme);
+  handle("revx:bootstrap", async () => {
+    let engine, engineError, gitEngine, gitEngineError;
     try {
       engine = await rpc("$version");
     } catch (e) {
       engineError = e.message;
     }
-    return { ...config, engine, engineError, incomingUpdates };
+    try {
+      gitEngine = await rpc("$gitVersion");
+    } catch (e) {
+      gitEngineError = e.message;
+    }
+    return {
+      ...config,
+      engine,
+      engineError,
+      gitEngine,
+      gitEngineError,
+      capabilities,
+      incomingUpdates,
+    };
   });
   const installed =
     app.isPackaged &&
     process.platform === "win32" &&
-    fsSync.existsSync(path.join(process.resourcesPath, "svnx-installed"));
+    fsSync.existsSync(path.join(process.resourcesPath, "revx-installed"));
   softwareUpdate = new SoftwareUpdate({
     currentVersion: app.getVersion(),
     mode: installed
@@ -302,7 +383,7 @@ async function setup() {
     if (state.phase !== "installing") installingUpdate = false;
     broadcast({ type: "software-update", state });
   });
-  handle("svnx:software-update", async (action) => {
+  handle("revx:software-update", async (action) => {
     if (
       !["status", "check", "download", "cancel", "install", "release"].includes(
         action,
@@ -316,18 +397,18 @@ async function setup() {
     if (action === "release") await shell.openExternal(RELEASE_URL);
     return softwareUpdate.snapshot();
   });
-  handle("svnx:open", async () => {
+  handle("revx:open", async () => {
     const r = await dialog.showOpenDialog(window, {
-      title: "打开 SVN 工作副本",
+      title: "打开项目（SVN 工作副本或 Git 仓库）",
       properties: ["openDirectory"],
     });
     return r.canceled
       ? null
       : register(await rpc("$inspect", { path: r.filePaths[0] }));
   });
-  handle("svnx:checkout-directory", async () => {
+  handle("revx:checkout-directory", async () => {
     const r = await dialog.showOpenDialog(window, {
-      title: "选择用于检出的空目录",
+      title: "选择用于克隆或检出的空目录",
       properties: ["openDirectory", "createDirectory"],
     });
     if (r.canceled) return null;
@@ -337,7 +418,7 @@ async function setup() {
     checkoutDirectory = selected;
     return selected;
   });
-  handle("svnx:remove", async (id) => {
+  handle("revx:remove", async (id) => {
     if (typeof id !== "string") throw new Error("工作副本 ID 无效");
     if ([...activeTasks.values()].some((t) => t.workspaceId === id))
       throw new Error("请等待该工作副本任务结束");
@@ -349,7 +430,7 @@ async function setup() {
     broadcast({ type: "workspaces", workspaces: config.workspaces });
     return true;
   });
-  handle("svnx:settings", async (patch) => {
+  handle("revx:settings", async (patch) => {
     if (
       !patch ||
       typeof patch !== "object" ||
@@ -361,11 +442,13 @@ async function setup() {
             "listWidth",
             "autoCheckUpdates",
             "updateCheckMinutes",
+            "aiBaseUrl",
+            "aiModel",
           ].includes(k),
       )
     )
       throw new Error("不支持的设置");
-    if (patch.theme && !["light", "dark", "system"].includes(patch.theme))
+    if (patch.theme && !themeAppearance.has(patch.theme))
       throw new Error("主题无效");
     if (patch.statusCat !== undefined && typeof patch.statusCat !== "boolean")
       throw new Error("猫咪摆件开关无效");
@@ -388,8 +471,20 @@ async function setup() {
         patch.updateCheckMinutes > 60)
     )
       throw new Error("检测间隔应为 1 至 60 分钟");
+    if (
+      patch.aiBaseUrl !== undefined &&
+      (typeof patch.aiBaseUrl !== "string" ||
+        patch.aiBaseUrl.length > 2000 ||
+        (patch.aiBaseUrl !== "" && !/^https?:\/\/[^\s]+$/i.test(patch.aiBaseUrl)))
+    )
+      throw new Error("AI 接口地址必须是 http(s) 地址");
+    if (
+      patch.aiModel !== undefined &&
+      (typeof patch.aiModel !== "string" || patch.aiModel.length > 200)
+    )
+      throw new Error("AI 模型名称无效");
     Object.assign(config.settings, patch);
-    nativeTheme.themeSource = config.settings.theme;
+    applyTheme(config.settings.theme);
     await save();
     if (
       patch.autoCheckUpdates !== undefined ||
@@ -398,7 +493,7 @@ async function setup() {
       scheduleUpdateChecks();
     return config.settings;
   });
-  handle("svnx:engine", async () => {
+  handle("revx:engine", async () => {
     const r = await dialog.showOpenDialog(window, {
       title: "选择 SVN 1.14+ 可执行文件",
       properties: ["openFile"],
@@ -413,7 +508,24 @@ async function setup() {
     await save();
     return { path: r.filePaths[0], version };
   });
-  handle("svnx:external-tool", async () => {
+  handle("revx:git-engine", async () => {
+    const r = await dialog.showOpenDialog(window, {
+      title: "选择 Git 2.20+ 可执行文件",
+      properties: ["openFile"],
+      filters:
+        process.platform === "win32"
+          ? [{ name: "Git", extensions: ["exe"] }]
+          : [],
+    });
+    if (r.canceled) return null;
+    const version = await rpc("$gitExecutable", {
+      executable: r.filePaths[0],
+    });
+    config.settings.gitPath = r.filePaths[0];
+    await save();
+    return { path: r.filePaths[0], version };
+  });
+  handle("revx:external-tool", async () => {
     const r = await dialog.showOpenDialog(window, {
       title: "选择支持 old-file new-file 参数的差异工具",
       properties: ["openFile"],
@@ -423,7 +535,7 @@ async function setup() {
     await save();
     return r.filePaths[0];
   });
-  handle("svnx:reveal", async (p) => {
+  handle("revx:reveal", async (p) => {
     if (p?.backups === true) {
       await fs.mkdir(path.join(dataRoot, "backups"), { recursive: true });
       await shell.openPath(path.join(dataRoot, "backups"));
@@ -439,13 +551,13 @@ async function setup() {
     } else await shell.openPath(w.path);
     return true;
   });
-  handle("svnx:external-diff", async (p) => {
+  handle("revx:external-diff", async (p) => {
     if (!config.settings.externalTool)
       throw new Error("请先在设置中选择外部差异工具");
     const result = await rpc("diff", { ...p, loadLarge: true });
     if (result.binary || result.large || result.directory)
       throw new Error("请在文件管理器中使用专用工具查看二进制或超大文件");
-    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-diff-"));
+    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-diff-"));
     const old = path.join(temp, "BASE-" + path.basename(p.path)),
       next = path.join(temp, "WORKING-" + path.basename(p.path));
     await fs.writeFile(old, result.before);
@@ -463,20 +575,81 @@ async function setup() {
     );
     return true;
   });
-  handle("svnx:cancel", (id) => {
+  handle("revx:cancel", (id) => {
     if (typeof id !== "string") throw new Error("任务 ID 无效");
     worker?.postMessage({ method: "$cancel", params: { id } });
     return true;
   });
-  handle("svnx:copy-text", (text) => {
+  handle("revx:copy-text", (text) => {
     if (typeof text !== "string" || text.length > 32768 || text.includes("\0"))
       throw new Error("复制内容无效");
     clipboard.writeText(text);
     return true;
   });
-  handle("svnx:run", async (request) => {
+  // Optional AI assistant: build a compact change context in the worker, then
+  // call an OpenAI-compatible chat endpoint. The key is never logged or stored.
+  handle("revx:ai", async (request) => {
+    const p = aiRequest.parse(request);
     if (installingUpdate)
-      throw new Error("正在准备重启升级，请稍后再执行 SVN 操作。");
+      throw new Error("正在准备重启升级，请稍后再使用 AI 助手。");
+    if (!config.workspaces.some((w) => w.id === p.workspaceId))
+      throw new Error("工作副本未注册");
+    const context = await rpc("aiContext", {
+      workspaceId: p.workspaceId,
+      paths: p.paths,
+      staged: p.staged,
+    });
+    const prompt = aiPrompts[p.action];
+    let response;
+    try {
+      response = await net.fetch(
+        `${p.baseUrl.replace(/\/+$/, "")}/chat/completions`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${p.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: p.model,
+            messages: [
+              { role: "system", content: prompt.system },
+              { role: "user", content: prompt.user(context) },
+            ],
+            temperature: 0.2,
+            max_tokens: 1500,
+            stream: false,
+          }),
+          signal: AbortSignal.timeout(60000),
+        },
+      );
+    } catch (error) {
+      throw new Error(`无法连接模型接口：${error.message}`);
+    }
+    if (!response.ok)
+      throw new Error(`模型接口返回 HTTP ${response.status}`);
+    const body = await response.text();
+    if (body.length > 1024 * 1024)
+      throw new Error("模型返回内容过大，已放弃读取");
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new Error("模型返回内容不是合法 JSON");
+    }
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim())
+      throw new Error("模型没有返回可用内容");
+    return {
+      text: content.trim(),
+      files: context.files,
+      truncated: context.truncated,
+      source: context.source,
+    };
+  });
+  handle("revx:run", async (request) => {
+    if (installingUpdate)
+      throw new Error("正在准备重启升级，请稍后再执行操作。");
     if (
       !request ||
       !/^[a-f0-9-]{36}$/.test(request.id) ||
@@ -484,17 +657,28 @@ async function setup() {
     )
       throw new Error("请求 ID 无效");
     const { id, method, params } = request;
-    if (method === "checkout") {
-      if (!checkoutDirectory || params.directory !== checkoutDirectory)
-        throw new Error("请先选择检出目录");
-      revision.parse(params.revision || "HEAD");
+    if (method === "checkout" || method === "clone") {
+      if (!checkoutDirectory || params?.directory !== checkoutDirectory)
+        throw new Error("请先选择目标目录");
+      if (method === "checkout") revision.parse(params.revision || "HEAD");
       if (typeof params.url !== "string" || params.url.length > 32768)
         throw new Error("仓库地址无效");
+      if (
+        method === "clone" &&
+        params.branch !== undefined &&
+        (typeof params.branch !== "string" ||
+          params.branch.length > 255 ||
+          params.branch.startsWith("-"))
+      )
+        throw new Error("分支名称无效");
     } else {
-      if (!schemas[method]) throw new Error("操作不在允许列表中");
-      schemas[method].parse(params);
-      if (!config.workspaces.some((w) => w.id === params.workspaceId))
-        throw new Error("工作副本未注册");
+      const workspace = config.workspaces.find(
+        (w) => w.id === params?.workspaceId,
+      );
+      if (!workspace) throw new Error("工作副本未注册");
+      const schema = schemasFor(workspace.vcs)[method];
+      if (!schema) throw new Error("操作不在允许列表中");
+      schema.parse(params);
     }
     activeTasks.set(id, { workspaceId: params.workspaceId, method });
     broadcast({
@@ -507,12 +691,26 @@ async function setup() {
     });
     try {
       const data = await rpc(
-        method === "checkout" ? "$checkout" : method,
+        method === "checkout"
+          ? "$checkout"
+          : method === "clone"
+            ? "$clone"
+            : method,
         params,
         id,
       );
-      const result = method === "checkout" ? await register(data) : data;
-      if (["update", "commit"].includes(method)) {
+      const result =
+        method === "checkout" || method === "clone" ? await register(data) : data;
+      if (
+        [
+          "update",
+          "commit",
+          "push",
+          "fetch",
+          "merge",
+          "switchBranch",
+        ].includes(method)
+      ) {
         const workspace = config.workspaces.find(
           (w) => w.id === params.workspaceId,
         );
@@ -550,7 +748,7 @@ function createWindow(startup = false) {
     height: 940,
     minWidth: 1060,
     minHeight: 680,
-    title: "SVNX",
+    title: "RevX",
     icon: path.join(__dirname, "../build/icon.ico"),
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#242424" : "#ffffff",
     autoHideMenuBar: true,
@@ -566,7 +764,7 @@ function createWindow(startup = false) {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.session.webRequest.onHeadersReceived(
     (details, callback) => {
-      const dev = !app.isPackaged && process.env.SVNX_DEV_URL;
+      const dev = !app.isPackaged && process.env.REVX_DEV_URL;
       callback({
         responseHeaders: {
           ...details.responseHeaders,
@@ -592,7 +790,7 @@ function createWindow(startup = false) {
         buttons: ["继续等待", "取消任务并退出"],
         defaultId: 0,
         cancelId: 0,
-        message: "仍有 SVN 任务正在运行",
+        message: "仍有版本库任务正在运行",
         detail:
           "退出会中断任务。提交可能已在服务器完成，重新打开后请先检查历史。",
       });
@@ -615,9 +813,9 @@ function loadMainWindow() {
   if (!window || window.isDestroyed()) return;
   if (
     !app.isPackaged &&
-    /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.SVNX_DEV_URL || "")
+    /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.REVX_DEV_URL || "")
   )
-    return window.loadURL(process.env.SVNX_DEV_URL);
+    return window.loadURL(process.env.REVX_DEV_URL);
   return window.loadFile(path.join(__dirname, "../dist/index.html"));
 }
 app
@@ -627,12 +825,13 @@ app
     await setup();
     await loadMainWindow();
     scheduleUpdateChecks();
+    scheduleMemoryReports();
   })
   .catch((e) => {
     try {
       completeStartup();
     } catch {}
-    dialog.showErrorBox("SVNX 启动失败", e.message);
+    dialog.showErrorBox("RevX 启动失败", e.message);
     app.quit();
   });
 app.on("window-all-closed", () => {
@@ -644,6 +843,7 @@ app.on("before-quit", (event) => {
     completeStartup();
   } catch {}
   clearInterval(updateCheckTimer);
+  clearInterval(memoryTimer);
   if (activeTasks.size && !exiting) {
     event.preventDefault();
     for (const id of activeTasks.keys())

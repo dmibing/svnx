@@ -15,8 +15,8 @@ async function auditRelease() {
   const version = require("../package.json").version;
   const directory = path.resolve("release");
   const names = [
-    `SVNX-Setup-${version}-x64.exe`,
-    `SVNX-${version}-win-x64-portable.exe`,
+    `RevX-Setup-${version}-x64.exe`,
+    `RevX-${version}-win-x64-portable.exe`,
   ];
   const asar = await import("@electron/asar");
   const archive = path.join(directory, "win-unpacked/resources/app.asar");

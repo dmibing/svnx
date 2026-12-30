@@ -10,6 +10,7 @@ const { BackupStore } = require("./backup.cjs");
 const { updateResult } = require("./update-result.cjs");
 const { readRules, previewRules } = require("./ignore-rules.cjs");
 const { clientIgnorePatterns, ignoreMatcher } = require("./client-ignores.cjs");
+const { limits } = require("./memory.cjs");
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: "",
@@ -26,6 +27,15 @@ const hash = (value) =>
     .update(typeof value === "string" ? value : JSON.stringify(value))
     .digest("hex");
 const peg = (value) => `${value}@`;
+const letters = {
+  modified: "M",
+  added: "A",
+  deleted: "D",
+  replaced: "R",
+  conflicted: "C",
+  missing: "!",
+  unversioned: "?",
+};
 const empty = () => Buffer.alloc(0);
 const decode = (buffer, encoding = "auto") => {
   if (encoding !== "auto")
@@ -140,7 +150,7 @@ class SvnService {
     };
     const targets = async () => Promise.all(p.paths.map(local));
     const batch = async (command, flags, list) => {
-      const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-targets-"));
+      const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-targets-"));
       try {
         const file = path.join(temp, "paths");
         const text = list.join("\n");
@@ -502,7 +512,7 @@ class SvnService {
         const current = await plan("commit");
         if (current.fingerprint !== p.fingerprint)
           throw new SvnError("文件状态已变化，请重新预览提交范围", "STALE");
-        const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-commit-"));
+        const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-commit-"));
         try {
           await fs.writeFile(path.join(temp, "message"), p.message, {
             mode: 0o600,
@@ -939,6 +949,101 @@ class SvnService {
           ),
         };
       }
+      case "aiContext": {
+        const all = await status();
+        const selected = p.paths?.length
+          ? all.filter((entry) =>
+              p.paths.some(
+                (chosen) =>
+                  entry.path === chosen ||
+                  entry.path.startsWith(chosen + "/"),
+              ),
+            )
+          : all;
+        const entries = selected.filter((entry) => entry.status !== "ignored");
+        if (!entries.length)
+          throw new SvnError("没有可分析的变更", "VALIDATION");
+        const tracked = entries.filter(
+          (entry) => entry.status !== "unversioned",
+        );
+        const overview = entries
+          .map(
+            (entry) =>
+              `${letters[entry.status] || "?"} ${entry.path || "."}`,
+          )
+          .join("\n");
+        // `svn diff` accepts positional targets only: it rejects --targets and
+        // a trailing empty peg revision, and silently skips a missing path.
+        const flags = ["--internal-diff", "--depth", "infinity"];
+        const diffOf = async (targets) =>
+          decodeOutput(await cli(["diff", ...flags, ...targets]));
+        const plain = [];
+        for (const entry of tracked) {
+          if (!entry.path) continue;
+          try {
+            await this.guard(root, entry.path);
+            plain.push(
+              entry.path.startsWith("-") ? `./${entry.path}` : entry.path,
+            );
+          } catch {
+            // Listed in the overview, but this working copy refuses to address it.
+          }
+        }
+        // Keep each command line well below the platform argument limit.
+        const chunked = async () => {
+          const parts = [];
+          let chunk = [];
+          let size = 0;
+          for (const item of plain) {
+            if (chunk.length >= 40 || size + item.length > 4000) {
+              parts.push(await diffOf(chunk));
+              chunk = [];
+              size = 0;
+            }
+            chunk.push(item);
+            size += item.length + 1;
+          }
+          if (chunk.length) parts.push(await diffOf(chunk));
+          return parts.filter(Boolean).join("\n");
+        };
+        let diff = "";
+        if (tracked.length) {
+          try {
+            // Without a selection the whole working copy is one cheap call.
+            diff = p.paths?.length ? await chunked() : await diffOf(["."]);
+          } catch (error) {
+            if (error?.code === "CANCELLED") throw error;
+            try {
+              diff = await chunked();
+            } catch (inner) {
+              if (inner?.code === "CANCELLED") throw inner;
+              diff = "";
+            }
+          }
+        }
+        const cap = limits.maxAiContextBytes;
+        const truncated = Buffer.byteLength(diff) > cap;
+        const clipped = truncated
+          ? Buffer.from(diff)
+              .subarray(0, cap)
+              .toString("utf8")
+              .replace(/\uFFFD+$/, "")
+          : diff;
+        const text = [
+          `# 变更概览（${entries.length} 个路径）`,
+          overview,
+          "",
+          "# 差异",
+          truncated ? clipped + "\n…（差异超过上限，已截断）" : diff,
+        ].join("\n");
+        return {
+          text,
+          files: entries.length,
+          truncated,
+          source: "working",
+          bytes: Buffer.byteLength(text),
+        };
+      }
       case "backups":
         return this.backup.list(root);
       case "restoreBackup":
@@ -954,7 +1059,7 @@ class SvnService {
       return {
         output: decodeOutput(await cli(["propdel", name, "--", target])),
       };
-    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-property-"));
+    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-property-"));
     try {
       const file = path.join(temp, "value");
       await fs.writeFile(file, value, { mode: 0o600 });

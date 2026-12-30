@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { highlightFixtures } from "./highlight-fixtures.mjs";
 const require = createRequire(import.meta.url);
 const { SvnService } = require("../electron/svn.cjs");
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-desktop-"));
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), "revx-desktop-"));
 const repo = path.join(directory, "repo"),
   root = path.join(directory, "工作空间"),
   dataRoot = path.join(directory, "data");
@@ -66,7 +66,7 @@ try {
   });
   await fs.writeFile(
     path.join(root, "路由.ts"),
-    'export const title = "SVNX 工作空间";\nexport const history = true;\n',
+    'export const title = "RevX 工作空间";\nexport const history = true;\n',
   );
   await fs.appendFile(path.join(root, "README.md"), "\n支持真实 SVN 操作。\n");
   await fs.writeFile(path.join(root, "新增.txt"), "新文件\n");
@@ -96,15 +96,24 @@ try {
   );
   app = await electron.launch({
     args: ["."],
-    env: { ...process.env, SVNX_TEST_DATA: dataRoot, SVNX_DEV_URL: "" },
+    env: { ...process.env, REVX_TEST_DATA: dataRoot, REVX_DEV_URL: "" },
     timeout: 30000,
   });
   const page = await app.firstWindow();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  const openEditor = async () => {
+    const toggle = page.getByRole("button", { name: "打开编辑器", exact: true });
+    if (await toggle.isVisible().catch(() => false)) await toggle.click();
+    await expect(page.locator(".monaco-diff-editor")).toBeVisible({
+      timeout: 20000,
+    });
+  };
   await expect(page.getByRole("heading", { name: /本地变更/ })).toBeVisible({
     timeout: 30000,
   });
+  // This suite exercises the flat list; files sit under folders by default.
+  await page.getByRole("button", { name: "平铺显示", exact: true }).click();
   await expect(page.locator(".file-visible-count")).toBeVisible({
     timeout: 20000,
   });
@@ -124,9 +133,9 @@ try {
   await expect(
     page.locator(".workspace-actions .button-count:not(.incoming-count)"),
   ).toHaveText("3");
-  await expect(page.locator(".monaco-diff-editor")).toBeVisible({
-    timeout: 20000,
-  });
+  // The lightweight diff view is the default; Monaco loads only on demand.
+  await expect(page.locator(".light-diff")).toBeVisible({ timeout: 20000 });
+  await openEditor();
   const whitespaceToggle = page.getByRole("button", {
     name: "忽略空白",
     exact: true,
@@ -186,6 +195,7 @@ try {
     .locator(".file-row")
     .filter({ hasText: "View.Designer.cs" })
     .click();
+  await openEditor();
   await expect(page.locator('[aria-label="文件差异编辑器"]')).toHaveAttribute(
     "data-language",
     "csharp",
@@ -327,7 +337,7 @@ try {
     page.getByRole("combobox", { name: "更新检测间隔" }),
   ).toBeDisabled();
   const monitorSettings = await page.evaluate(
-    async () => (await window.svnx.bootstrap()).data.settings,
+    async () => (await window.revx.bootstrap()).data.settings,
   );
   expect(monitorSettings.autoCheckUpdates).toBe(false);
   expect(monitorSettings.updateCheckMinutes).toBe(10);
@@ -380,9 +390,7 @@ try {
   await page.keyboard.press("Escape");
   await page.locator(".history-row").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "与上一版本比较" }).click();
-  await expect(page.locator(".monaco-diff-editor")).toBeVisible({
-    timeout: 15000,
-  });
+  await openEditor();
   await page.getByRole("button", { name: /返回历史/ }).click();
   await page.locator(".history-row").last().click();
   const previousRevision = await page
@@ -469,7 +477,7 @@ try {
   );
   const bridgeState = await page.evaluate(() => ({
     node: typeof window.require,
-    bridge: typeof window.svnx,
+    bridge: typeof window.revx,
     theme: document.documentElement.dataset.theme,
   }));
   expect(bridgeState.node).toBe("undefined");
@@ -489,6 +497,7 @@ try {
     .getByRole("button", { name: "刷新状态 (F5)", exact: true })
     .click();
   await page.locator(".file-row").filter({ hasText: "Example.vue" }).click();
+  await openEditor();
   await expect(page.locator('[aria-label="文件差异编辑器"]')).toHaveAttribute(
     "data-language",
     "vue",
@@ -519,6 +528,7 @@ try {
   await page
     .getByRole("button", { name: "刷新状态 (F5)", exact: true })
     .click();
+  await openEditor();
   for (const [name, language] of highlightFixtures) {
     await page
       .getByRole("textbox", { name: "搜索文件", exact: true })
@@ -548,20 +558,20 @@ try {
   }
   await page.getByRole("textbox", { name: "搜索文件", exact: true }).fill("");
   const remoteWriter = path.join(directory, "remote-writer");
-  await fs.writeFile(path.join(root, "unknown.svnxunknown"), "unknown type");
+  await fs.writeFile(path.join(root, "unknown.revxunknown"), "unknown type");
   await service.execute("add", {
     workspaceId: "integration",
-    paths: ["unknown.svnxunknown"],
+    paths: ["unknown.revxunknown"],
   });
   await page
     .getByRole("button", { name: "刷新状态 (F5)", exact: true })
     .click();
   const unknownRow = page
     .locator(".file-row")
-    .filter({ hasText: "unknown.svnxunknown" });
+    .filter({ hasText: "unknown.revxunknown" });
   await page
     .getByRole("textbox", { name: "搜索文件", exact: true })
-    .fill("unknown.svnxunknown");
+    .fill("unknown.revxunknown");
   await expect(unknownRow.locator('[data-file-icon="fallback"]')).toBeVisible();
   await unknownRow.click({ button: "right" });
   await page
@@ -573,7 +583,7 @@ try {
     .getByRole("button", { name: "直接删除", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await assertFileAbsent(path.join(root, "unknown.svnxunknown"));
+  await assertFileAbsent(path.join(root, "unknown.revxunknown"));
   async function assertFileAbsent(file) {
     try {
       await fs.stat(file);
@@ -607,7 +617,7 @@ try {
     }
   }
   await fs.writeFile(
-    path.join(root, "preview-only.svnxignoretest"),
+    path.join(root, "preview-only.revxignoretest"),
     "keep local",
   );
   for (let index = 0; index < 40; index++)
@@ -650,11 +660,11 @@ try {
     geometry.fits && geometry.directoryScrolls && !geometry.horizontalOverflow,
   ).toBe(true);
   await ignoreText.click();
-  await ignoreText.pressSequentially("*.svnxignoretest");
+  await ignoreText.pressSequentially("*.revxignoretest");
   await expect(ignoreText).toBeFocused();
   await ignoreText.press("Enter");
   await ignoreText.pressSequentially("*.anotherignore");
-  await expect(ignoreText).toHaveValue("*.svnxignoretest\n*.anotherignore");
+  await expect(ignoreText).toHaveValue("*.revxignoretest\n*.anotherignore");
   await expect(ignoreText).toBeFocused();
   await page.screenshot({ path: "artifacts/ignore-rules-compact.png" });
   await page.setViewportSize(originalViewport);
@@ -662,7 +672,7 @@ try {
     .getByRole("button", { name: "预览匹配文件", exact: true })
     .click();
   await expect(ignoreDialog.getByLabel("忽略规则预览")).toContainText(
-    "preview-only.svnxignoretest",
+    "preview-only.revxignoretest",
   );
   await ignoreDialog
     .getByRole("button", { name: "保存忽略规则", exact: true })
@@ -672,13 +682,13 @@ try {
     workspaceId: "integration",
     directory: "",
   });
-  expect(ruleState.own["svn:ignore"]).toContain("*.svnxignoretest");
+  expect(ruleState.own["svn:ignore"]).toContain("*.revxignoretest");
   const ignoredFiles = await service.execute("status", {
     workspaceId: "integration",
     showIgnored: true,
   });
   expect(
-    ignoredFiles.find((f) => f.path === "preview-only.svnxignoretest")?.status,
+    ignoredFiles.find((f) => f.path === "preview-only.revxignoretest")?.status,
   ).toBe("ignored");
   await ignoreText.fill("");
   await ignoreDialog
@@ -693,7 +703,7 @@ try {
   await page
     .getByRole("option", { name: "此目录及子目录", exact: true })
     .click();
-  await ignoreText.fill("*.svnxglobaltest");
+  await ignoreText.fill("*.revxglobaltest");
   await ignoreDialog
     .getByRole("button", { name: "保存忽略规则", exact: true })
     .click();
@@ -708,12 +718,12 @@ try {
   await expect(ignoreText).toBeEnabled();
   await ignoreDialog.locator("summary").click();
   await expect(ignoreDialog.locator("details")).toContainText(
-    "*.svnxglobaltest",
+    "*.revxglobaltest",
   );
   await ignoreDialog
     .getByRole("button", { name: "定位来源目录", exact: true })
     .click();
-  await expect(ignoreText).toHaveValue(/\*\.svnxglobaltest/);
+  await expect(ignoreText).toHaveValue(/\*\.revxglobaltest/);
   await page.screenshot({ path: "artifacts/ignore-rules.png" });
   await ignoreDialog
     .getByRole("button", { name: "关闭弹窗", exact: true })

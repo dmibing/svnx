@@ -17,11 +17,13 @@ import {
   AlertTriangle,
   Space,
 } from "lucide-react";
-import type { Diff, FileEntry, Workspace } from "../types";
+import type { Capabilities, Diff, FileEntry, Vcs, Workspace } from "../types";
 import { run, bridge, unwrap } from "../client";
+import { revisionLabel } from "../history-comparison";
 import { Badge } from "./FilesPanel";
 import Select from "./Select";
 import FileIcon from "./FileIcon";
+import LightDiffView from "./LightDiffView";
 const Editor = lazy(() => import("../Editor"));
 const ConflictEditor = lazy(() => import("./ConflictEditor"));
 export interface Comparison {
@@ -29,8 +31,9 @@ export interface Comparison {
   oldRevision: string;
   newRevision: string;
   repositoryPath: string;
-  peg: number;
+  peg?: number;
   label?: string;
+  vcs?: Vcs;
 }
 export default function DiffView({
   workspace,
@@ -41,9 +44,11 @@ export default function DiffView({
   onConflict,
   emptyState,
   onResolved,
+  capabilities,
 }: {
   workspace: Workspace;
   file: FileEntry | null;
+  capabilities: Capabilities;
   dark: boolean;
   comparison: Comparison | null;
   onError: (e: Error) => void;
@@ -58,6 +63,7 @@ export default function DiffView({
     [encoding, setEncoding] = useState("auto"),
     [loadLarge, setLoadLarge] = useState(false),
     [tab, setTab] = useState("content"),
+    [heavy, setHeavy] = useState(false),
     [direction, setDirection] = useState({ index: 0, forward: true });
   const sequence = useRef(0);
   const target = comparison?.path ?? file?.path;
@@ -72,7 +78,15 @@ export default function DiffView({
   const request = {
     workspaceId: workspace.id,
     path: target ?? "",
-    ...comparison,
+    ...(comparison
+      ? {
+          oldRevision: comparison.oldRevision,
+          newRevision: comparison.newRevision,
+          repositoryPath: comparison.repositoryPath,
+          ...(comparison.peg !== undefined ? { peg: comparison.peg } : {}),
+          ...(comparison.label ? { label: comparison.label } : {}),
+        }
+      : {}),
     encoding,
     loadLarge,
   };
@@ -133,6 +147,19 @@ export default function DiffView({
   const external = () => {
     void bridge().externalDiff(request).then(unwrap).catch(onError);
   };
+  const git = capabilities.vcs === "git";
+  const originalLabel = comparison
+    ? revisionLabel(comparison.oldRevision, capabilities)
+    : git
+      ? "HEAD"
+      : "BASE";
+  const targetLabel = comparison
+    ? revisionLabel(comparison.newRevision, capabilities)
+    : "工作副本";
+  const targetCode = comparison
+    ? revisionLabel(comparison.newRevision, capabilities)
+    : "WORKING";
+  const showProperties = capabilities.properties && tab === "properties";
   return (
     <>
       <div className="diff-heading">
@@ -163,21 +190,28 @@ export default function DiffView({
       </div>
       <div className="diff-toolbar">
         <div>
-          <span className="mono">
-            {comparison ? `r${comparison.oldRevision}` : "BASE"}
-          </span>
+          <span className={git ? "" : "mono"}>{originalLabel}</span>
           <span className="compare-arrow">→</span>
-          <span>{comparison ? `r${comparison.newRevision}` : "工作副本"}</span>
+          <span>{targetLabel}</span>
         </div>
         <div>
           <button
-            className={`text-toggle ${tab === "properties" ? "toggled" : ""}`}
-            onClick={() =>
-              setTab(tab === "properties" ? "content" : "properties")
-            }
+            className="button subtle light-diff-toggle"
+            title={heavy ? "返回轻量差异视图" : "使用编辑器查看差异"}
+            onClick={() => setHeavy(!heavy)}
           >
-            属性
+            {heavy ? "返回轻量视图" : "打开编辑器"}
           </button>
+          {capabilities.properties && (
+            <button
+              className={`text-toggle ${showProperties ? "toggled" : ""}`}
+              onClick={() =>
+                setTab(showProperties ? "content" : "properties")
+              }
+            >
+              属性
+            </button>
+          )}
           <button
             className={ignore ? "icon-button toggled" : "icon-button"}
             aria-label="忽略空白"
@@ -247,7 +281,7 @@ export default function DiffView({
           <div className="empty">
             {loading ? "正在加载…" : "未能读取差异，请刷新或重新选择文件。"}
           </div>
-        ) : tab === "properties" ? (
+        ) : showProperties ? (
           <pre className="property-diff">
             {data.properties || "没有属性变更。"}
           </pre>
@@ -296,38 +330,47 @@ export default function DiffView({
         ) : data.directory ? (
           <div className="empty">
             <strong>目录</strong>
-            <span>可切换到“属性”查看目录属性变更。</span>
+            <span>
+              {capabilities.properties
+                ? "可切换到“属性”查看目录属性变更。"
+                : "目录没有可显示的文本差异。"}
+            </span>
           </div>
         ) : (
           <>
             <div className="editor-labels">
               <span>
-                原始内容
-                <code>
-                  {comparison ? `r${comparison.oldRevision}` : "BASE"}
-                </code>
+                原始内容<code>{originalLabel}</code>
               </span>
               {!inline && (
                 <span>
-                  修改内容
-                  <code>
-                    {comparison ? `r${comparison.newRevision}` : "WORKING"}
-                  </code>
+                  修改内容<code>{targetCode}</code>
                 </span>
               )}
             </div>
-            <div className="monaco-slot">
-              <Suspense
-                fallback={<div className="empty">正在加载差异编辑器…</div>}
-              >
-                <Editor
+            <div
+              className={`monaco-slot ${heavy ? "" : "light-diff-slot"}`}
+            >
+              {heavy ? (
+                <Suspense
+                  fallback={<div className="empty">正在加载差异编辑器…</div>}
+                >
+                  <Editor
+                    file={data}
+                    dark={dark}
+                    inline={inline}
+                    ignoreWhitespace={ignore}
+                    direction={direction}
+                  />
+                </Suspense>
+              ) : (
+                <LightDiffView
                   file={data}
-                  dark={dark}
                   inline={inline}
                   ignoreWhitespace={ignore}
                   direction={direction}
                 />
-              </Suspense>
+              )}
             </div>
           </>
         )}

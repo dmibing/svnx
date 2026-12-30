@@ -7,7 +7,7 @@ const { spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const { SvnService } = require("../electron/svn.cjs");
 test("ignore editor reads inherited rules, previews without mutation, replaces and clears safely", async () => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-ignore-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-ignore-"));
   const root = path.join(temp, "wc"),
     repo = path.join(temp, "repo");
   const cli = (cmd, args, cwd) => {

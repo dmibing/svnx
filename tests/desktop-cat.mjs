@@ -3,12 +3,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
-const temp = await fs.mkdtemp(path.join(os.tmpdir(), "svnx-cat-test-"));
+const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-cat-test-"));
 let app;
 const launch = () =>
   electron.launch({
     args: ["."],
-    env: { ...process.env, SVNX_TEST_DATA: temp, SVNX_DEV_URL: "" },
+    env: { ...process.env, REVX_TEST_DATA: temp, REVX_DEV_URL: "" },
   });
 try {
   await fs.writeFile(
@@ -167,7 +167,7 @@ try {
   await expect(page.locator(".welcome")).toBeVisible({ timeout: 30000 });
   await expect(page.locator(".status-cat")).toHaveCount(0);
   const invalid = await page.evaluate(() =>
-    window.svnx.settings({ statusCat: "yes" }),
+    window.revx.settings({ statusCat: "yes" }),
   );
   expect(invalid.ok).toBe(false);
   await page.getByRole("button", { name: /偏好设置/ }).click();
@@ -179,15 +179,15 @@ try {
   ).toBeVisible();
   expect(await page.locator("audio, video").count()).toBe(0);
   // A renderer fixture verifies that code reading suppresses idle animations.
-  const bootstrap = await page.evaluate(() => window.svnx.bootstrap());
+  const bootstrap = await page.evaluate(() => window.revx.bootstrap());
   await app.evaluate(({ ipcMain }, response) => {
     response.data.workspaces = [
       { id: "cat-code", name: "代码预览", path: "fixture", revision: 1 },
     ];
-    ipcMain.removeHandler("svnx:bootstrap");
-    ipcMain.handle("svnx:bootstrap", () => response);
-    ipcMain.removeHandler("svnx:run");
-    ipcMain.handle("svnx:run", (_, request) => ({
+    ipcMain.removeHandler("revx:bootstrap");
+    ipcMain.handle("revx:bootstrap", () => response);
+    ipcMain.removeHandler("revx:run");
+    ipcMain.handle("revx:run", (_, request) => ({
       ok: true,
       data:
         request.method === "status"
@@ -205,7 +205,9 @@ try {
   }, bootstrap);
   await page.clock.install();
   await page.reload();
-  await expect(page.locator(".monaco-diff-editor")).toBeVisible();
+  // The lightweight diff view is the default, so the code preview is ready
+  // without loading Monaco.
+  await expect(page.locator(".light-diff")).toBeVisible();
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].focus(),
   );

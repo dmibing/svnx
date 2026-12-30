@@ -8,7 +8,7 @@ build({
     // Never let the portable target overwrite the installer's latest.yml.
     publish: null,
     electronDist: "node_modules/electron/dist",
-    artifactName: "SVNX-${version}-win-${arch}-portable.exe",
+    artifactName: "RevX-${version}-win-${arch}-portable.exe",
     nsis: {
       script: "build/portable.nsi",
       oneClick: true,

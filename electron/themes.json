@@ -1,0 +1,11 @@
+{
+  "themes": [
+    { "id": "system", "name": "跟随系统", "appearance": "system", "monaco": "auto" },
+    { "id": "light", "name": "浅色", "appearance": "light", "monaco": "vs" },
+    { "id": "dark", "name": "深色", "appearance": "dark", "monaco": "vs-dark" },
+    { "id": "vscode-dark", "name": "VSCode 深色", "appearance": "dark", "monaco": "vscode-dark" },
+    { "id": "vscode-light", "name": "VSCode 浅色", "appearance": "light", "monaco": "vscode-light" },
+    { "id": "monokai", "name": "Monokai", "appearance": "dark", "monaco": "monokai" },
+    { "id": "solarized-light", "name": "Solarized 浅色", "appearance": "light", "monaco": "solarized-light" }
+  ]
+}

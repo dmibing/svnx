@@ -1,5 +1,9 @@
 // 首版仅提供简体中文；领域状态、操作和错误码与界面文案分离。
 export const locale = "zh-CN";
+export const vcsNames: Record<string, string> = {
+  svn: "SVN",
+  git: "Git",
+};
 export const statusNames: Record<string, string> = {
   modified: "已修改",
   added: "已添加",
@@ -28,6 +32,7 @@ export const letters: Record<string, string> = {
 };
 export const operationNames: Record<string, string> = {
   checkout: "检出",
+  clone: "克隆",
   status: "刷新状态",
   info: "读取工作副本",
   tree: "读取目录",
@@ -39,6 +44,16 @@ export const operationNames: Record<string, string> = {
   revertPlan: "核对还原范围",
   revert: "还原",
   update: "更新",
+  fetch: "获取远端",
+  push: "推送",
+  branches: "读取分支",
+  switchBranch: "切换分支",
+  deleteBranch: "删除分支",
+  merge: "合并分支",
+  stash: "暂存修改",
+  stashList: "读取暂存",
+  stashPop: "恢复暂存",
+  stashDrop: "删除暂存",
   add: "添加",
   delete: "删除",
   untrack: "停止跟踪",
@@ -64,8 +79,14 @@ export const errorHints: Record<string, string> = {
   NETWORK: "连接失败。本地状态与 BASE 差异仍可离线使用。",
   STALE: "内容或状态已变化，请重新预览后再操作。",
   CANCELLED: "任务已取消，请刷新确认实际状态；提交请先核对历史再重试。",
-  ENGINE: "请在偏好设置中选择 SVN 1.14 或更高版本。",
+  ENGINE: "请在偏好设置中选择可用的命令行引擎。",
   SERVICE: "后台服务不可用，请重启应用。",
+  LIMIT: "结果超过内存保护上限，请缩小操作范围或使用外部工具。",
+  CONFLICT: "存在合并冲突，请先解决冲突再继续。",
+  DIVERGED: "本地与远端已分叉，无法快进合并。请改用“拉取并合并”后处理冲突。",
+  NO_UPSTREAM: "当前分支没有上游分支，推送时请选择建立上游。",
+  DIRTY: "本地有未提交的修改，会影响此操作。请先提交、暂存或还原修改。",
+  UNMERGED: "此路径仍有未解决的冲突。",
 };
 export const common = {
   cancel: "取消",
