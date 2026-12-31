@@ -8,6 +8,7 @@ const {
   shell,
   clipboard,
   net,
+  session,
 } = require("electron");
 const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
@@ -23,7 +24,28 @@ const {
 } = require("./contracts.cjs");
 const { limits } = require("./memory.cjs");
 const { themes } = require("./themes.json");
-const { SoftwareUpdate, RELEASE_URL } = require("./software-update.cjs");
+const {
+  SoftwareUpdate,
+  RELEASE_URL,
+  repository,
+} = require("./software-update.cjs");
+
+// electron-updater downloads through Node, which ignores the Windows system
+// proxy. Reuse the proxy Chromium resolves so an installed copy behind a
+// proxy can still check, download and install updates.
+async function applySystemProxy() {
+  if (process.env.HTTPS_PROXY || process.env.https_proxy) return;
+  try {
+    const resolved =
+      await session.defaultSession.resolveProxy("https://github.com");
+    const match = /(?:^|;\s*)PROXY\s+([^;\s]+)/i.exec(resolved || "");
+    if (!match) return;
+    process.env.HTTPS_PROXY = `http://${match[1]}`;
+    process.env.HTTP_PROXY = process.env.HTTP_PROXY || process.env.HTTPS_PROXY;
+  } catch {
+    /* Keep the direct connection when the proxy cannot be resolved. */
+  }
+}
 
 // Bound V8 heap for every process this app starts; the worker gets its own cap.
 app.commandLine.appendSwitch(
@@ -359,7 +381,23 @@ async function setup() {
   const installed =
     app.isPackaged &&
     process.platform === "win32" &&
-    fsSync.existsSync(path.join(process.resourcesPath, "revx-installed"));
+    // The marker was renamed with the product; accept the old name so an
+    // existing 0.2.0 installation is still recognised after an in-place upgrade.
+    ["revx-installed", "svnx-installed"].some((marker) =>
+      fsSync.existsSync(path.join(process.resourcesPath, marker)),
+    );
+  const updater = installed ? require("electron-updater").autoUpdater : null;
+  if (updater) {
+    // app-update.yml ships the sanitised placeholder; point the updater at the
+    // repository this build was actually released to.
+    const [owner, repo] = repository.split("/");
+    updater.setFeedURL({
+      provider: "github",
+      owner,
+      repo,
+      releaseType: "release",
+    });
+  }
   softwareUpdate = new SoftwareUpdate({
     currentVersion: app.getVersion(),
     mode: installed
@@ -367,7 +405,7 @@ async function setup() {
       : process.env.PORTABLE_EXECUTABLE_FILE
         ? "portable"
         : "manual",
-    updater: installed ? require("electron-updater").autoUpdater : null,
+    updater,
     fetchRelease: async (url) => {
       const response = await net.fetch(url, {
         credentials: "omit",
@@ -406,7 +444,10 @@ async function setup() {
       )
     )
       throw new Error("不支持的更新操作");
-    if (action === "check") return softwareUpdate.check();
+    if (action === "check") {
+      await applySystemProxy();
+      return softwareUpdate.check();
+    }
     if (action === "download") return softwareUpdate.download();
     if (action === "cancel") return softwareUpdate.cancel();
     if (action === "install") return softwareUpdate.apply();

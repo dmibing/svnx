@@ -1,6 +1,6 @@
 {
   "name": "revx",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "A focused Subversion and Git desktop client",
   "main": "electron/main.cjs",

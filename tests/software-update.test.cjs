@@ -1,6 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+// Always exercise the sanitised placeholder channel, whatever repository a
+// local release build wrote into electron/release-channel.json.
+process.env.REVX_RELEASE_REPO = "owner/svnx";
 const { SoftwareUpdate } = require("../electron/software-update.cjs");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 

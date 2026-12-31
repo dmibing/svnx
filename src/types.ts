@@ -253,6 +253,7 @@ export interface SoftwareUpdateState {
   notes?: string;
   progress?: number;
   error?: string;
+  reason?: string;
   releaseUrl: string;
 }
 declare global {

@@ -1,6 +1,6 @@
 # 软件更新与发布
 
-安装版使用 electron-updater 的 NSIS 适配器，固定从公开仓库 owner/svnx 的 GitHub Releases 获取正式版本（仓库地址用占位符，构建时由 `REVX_RELEASE_REPO` 注入实际值）。发布配置不包含访问令牌。仅实际安装过程写入的 `resources/revx-installed` 标记启用应用内安装；便携版、开发运行和解压目录运行只检查版本并提供发布页入口。通用状态机与 UI 不依赖 Windows 原生接口，其他平台后续可接入相应打包适配器。
+安装版使用 electron-updater 的 NSIS 适配器，固定从公开仓库 owner/svnx 的 GitHub Releases 获取正式版本（仓库地址用占位符，构建时由 `REVX_RELEASE_REPO` 注入实际值）。发布配置不包含访问令牌。仅实际安装过程写入的 `resources/revx-installed` 标记启用应用内安装（同时兼容 0.2.0 安装的 `svnx-installed`）；便携版、开发运行和解压目录运行只检查版本并提供发布页入口。通用状态机与 UI 不依赖 Windows 原生接口，其他平台后续可接入相应打包适配器。
 
 用户主动检查、下载并确认重启安装；`autoDownload`、`autoInstallOnAppQuit`、`allowDowngrade`、`allowPrerelease` 均关闭。下载和 SHA-512 校验由框架执行，没有禁用代码签名校验。当前构建没有配置 Authenticode 证书，因此不将摘要校验称为发行者数字签名。正式安装位置由 NSIS 管理，自定义目录在后续升级时沿用；应用数据目录与安装目录分离，不删除用户设置。
 

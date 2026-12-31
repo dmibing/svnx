@@ -122,6 +122,7 @@ export default function SoftwareUpdate() {
       {(error || state.error) && (
         <p className="inline-warning" role="alert">
           {error || state.error}
+          {state.reason ? `（原因：${state.reason}）` : ""}
         </p>
       )}
       {state.notes &&

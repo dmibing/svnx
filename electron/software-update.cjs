@@ -44,6 +44,20 @@ function message(error) {
     return "暂未找到已发布的正式版本，请稍后重试。";
   return "软件更新失败，请检查网络后重试，或前往发布页下载。";
 }
+// Short, credential-free cause shown under the generic message.
+function reason(error) {
+  const detail = `${error?.code || ""} ${error?.message || ""}`;
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(detail))
+    return "无法解析 github.com 的域名。";
+  if (/ETIMEDOUT|ESOCKETTIMEDOUT|timed?\s?out|timeout/i.test(detail))
+    return "连接 GitHub 超时。";
+  if (/ECONNREFUSED|ECONNRESET|EPROTO|UNABLE_TO_VERIFY|CERT_/i.test(detail))
+    return "与 GitHub 的连接被中断。";
+  if (/proxy/i.test(detail)) return "代理连接失败。";
+  const status = /HTTP (\d{3})/.exec(detail);
+  if (status) return `GitHub 返回 HTTP ${status[1]}。`;
+  return "";
+}
 
 class SoftwareUpdate extends EventEmitter {
   constructor({
@@ -84,10 +98,16 @@ class SoftwareUpdate extends EventEmitter {
         notes: notes(info.releaseNotes),
         progress: 0,
         error: undefined,
+        reason: undefined,
       }),
     );
     on("update-not-available", () =>
-      this.set({ phase: "unavailable", version: undefined, error: undefined }),
+      this.set({
+        phase: "unavailable",
+        version: undefined,
+        error: undefined,
+        reason: undefined,
+      }),
     );
     on("download-progress", (progress) => {
       if (this.state.phase !== "downloading") return;
@@ -99,11 +119,20 @@ class SoftwareUpdate extends EventEmitter {
     });
     on("update-downloaded", () => {
       if (this.state.phase === "downloading" && !this.token?.cancelled)
-        this.set({ phase: "downloaded", progress: 100, error: undefined });
+        this.set({
+          phase: "downloaded",
+          progress: 100,
+          error: undefined,
+          reason: undefined,
+        });
     });
     on("error", (error) => {
       if (!this.token?.cancelled)
-        this.set({ phase: "error", error: message(error) });
+        this.set({
+          phase: "error",
+          error: message(error),
+          reason: reason(error),
+        });
     });
   }
   snapshot() {
@@ -121,6 +150,7 @@ class SoftwareUpdate extends EventEmitter {
     this.set({
       phase: "checking",
       error: undefined,
+      reason: undefined,
       progress: undefined,
       version: undefined,
       notes: undefined,
@@ -144,7 +174,11 @@ class SoftwareUpdate extends EventEmitter {
           });
         }
       } catch (error) {
-        this.set({ phase: "error", error: message(error) });
+        this.set({
+          phase: "error",
+          error: message(error),
+          reason: reason(error),
+        });
       }
       return this.snapshot();
     })().finally(() => {
@@ -168,8 +202,13 @@ class SoftwareUpdate extends EventEmitter {
       .catch((error) => {
         this.set(
           token.cancelled
-            ? { phase: "available", progress: 0, error: undefined }
-            : { phase: "error", error: message(error) },
+            ? {
+                phase: "available",
+                progress: 0,
+                error: undefined,
+                reason: undefined,
+              }
+            : { phase: "error", error: message(error), reason: reason(error) },
         );
       })
       .finally(() => {
@@ -195,7 +234,11 @@ class SoftwareUpdate extends EventEmitter {
     try {
       this.install();
     } catch (error) {
-      this.set({ phase: "error", error: message(error) });
+      this.set({
+        phase: "error",
+        error: message(error),
+        reason: reason(error),
+      });
       throw error;
     }
     return this.snapshot();
@@ -207,4 +250,4 @@ class SoftwareUpdate extends EventEmitter {
     this.removeAllListeners();
   }
 }
-module.exports = { SoftwareUpdate, RELEASE_URL };
+module.exports = { SoftwareUpdate, RELEASE_URL, repository };
