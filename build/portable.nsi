@@ -12,9 +12,9 @@ Function .onInit
   !insertmacro check64BitAndSetRegView
   InitPluginsDir
   StrCpy $StartupSignal "$PLUGINSDIR\startup.ready"
-  File /oname=$PLUGINSDIR\SVNX.Startup.exe "${BUILD_RESOURCES_DIR}\startup\SVNX.Startup.exe"
+  File /oname=$PLUGINSDIR\RevX.Startup.exe "${BUILD_RESOURCES_DIR}\startup\RevX.Startup.exe"
   System::Call 'kernel32::GetCurrentProcessId() i.r0'
-  Exec '"$PLUGINSDIR\SVNX.Startup.exe" $0 "$StartupSignal"'
+  Exec '"$PLUGINSDIR\RevX.Startup.exe" $0 "$StartupSignal"'
 FunctionEnd
 
 Function StopStartup
@@ -39,14 +39,14 @@ Section
   System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("PORTABLE_EXECUTABLE_DIR", "$EXEDIR").r0'
   System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("PORTABLE_EXECUTABLE_FILE", "$EXEPATH").r0'
   System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("PORTABLE_EXECUTABLE_APP_FILENAME", "${APP_FILENAME}").r0'
-  System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("SVNX_STARTUP_SIGNAL", "$StartupSignal").r0'
+  System::Call 'kernel32::SetEnvironmentVariable(t, t)i ("REVX_STARTUP_SIGNAL", "$StartupSignal").r0'
   ${StdUtils.GetAllParameters} $R0 0
   ClearErrors
   ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" $R0' $1
   IfErrors launchFailed finished
   launchFailed:
     Call StopStartup
-    MessageBox MB_OK|MB_ICONSTOP "SVNX 启动失败，请重试。"
+    MessageBox MB_OK|MB_ICONSTOP "RevX 启动失败，请重试。"
     StrCpy $1 1
   finished:
     Call StopStartup

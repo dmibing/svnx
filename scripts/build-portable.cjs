@@ -18,6 +18,8 @@ build({
     },
   },
 }).catch((error) => {
+  // A failed portable build must stop dist:all instead of silently continuing.
   console.error(error.message);
   process.exitCode = 1;
+  process.exit(1);
 });
