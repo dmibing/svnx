@@ -89,7 +89,7 @@ export default function HistoryFilesPanel({
           <strong>本次提交文件</strong>
           <code>{revisionLabel(commit.revision, vcs)}</code>
         </div>
-        <p title={commit.message}>{commit.message || "（无提交说明）"}</p>
+        <p>{commit.message || "（无提交说明）"}</p>
         <span className="history-files-range">
           比较 {revisionLabel(file.oldRevision, vcs)} →{" "}
           {revisionLabel(file.newRevision, vcs)}
@@ -153,8 +153,14 @@ export default function HistoryFilesPanel({
             const relative = path.path.startsWith(prefix)
               ? path.path.slice(prefix.length)
               : path.path.replace(/^\//, "");
-            const directory =
-              relative.split("/").slice(0, -1).join("/") || "提交目录";
+            const directory = [
+              relative.split("/").slice(0, -1).join("/") || "提交目录",
+              path.copyFrom
+                ? `复制自 ${path.copyFrom}@${path.copyRevision}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
             return (
               <button
                 key={path.path}
@@ -172,7 +178,6 @@ export default function HistoryFilesPanel({
                   width: "100%",
                   transform: `translateY(${item.start}px)`,
                 }}
-                title={`${path.path}${path.copyFrom ? `\n复制自 ${path.copyFrom}@${path.copyRevision}` : ""}`}
                 onClick={() => select(path)}
               >
                 {path.kind === "dir" ? (
@@ -186,7 +191,7 @@ export default function HistoryFilesPanel({
                 </span>
                 <span
                   className={`badge ${path.action === "A" ? "added" : path.action === "D" ? "deleted" : "modified"}`}
-                  title={actionNames[path.action] || path.action}
+                  aria-label={actionNames[path.action] || path.action}
                 >
                   {path.action}
                 </span>

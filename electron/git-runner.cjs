@@ -49,6 +49,8 @@ function runGit(
     progress,
     maxBytes = outputBudget(),
     timeout = 0,
+    env: extraEnv,
+    input,
   } = {},
 ) {
   return new Promise((resolve, reject) => {
@@ -59,6 +61,7 @@ function runGit(
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
       LC_ALL: "C.UTF-8",
+      ...(extraEnv || {}),
     };
     // Credentials only travel through the environment for HTTPS transports;
     // they never appear on the command line.
@@ -104,7 +107,13 @@ function runGit(
         stop();
       }, timeout);
     child.stdin.on("error", () => {});
-    child.stdin.end();
+    // `input` feeds commands that read from stdin (for example git apply).
+    // It never touches the command line, so it cannot be parsed as an option.
+    if (input === undefined || input === null) child.stdin.end();
+    else
+      child.stdin.end(
+        Buffer.isBuffer(input) ? input : Buffer.from(String(input), "utf8"),
+      );
     child.stdout.on("data", (chunk) => {
       size += chunk.length;
       if (size > maxBytes) {

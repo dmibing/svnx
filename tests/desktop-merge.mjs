@@ -86,12 +86,17 @@ try {
   const page = await app.firstWindow();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await expect(page.getByRole("combobox", { name: "状态筛选" })).toBeVisible({
-    timeout: 30000,
-  });
-  await page.getByRole("combobox", { name: "状态筛选" }).click();
-  await page.getByRole("option", { name: "全部变更", exact: true }).click();
-  await page.locator(".file-row").filter({ hasText: "Merge.cs" }).click();
+  const mergeRow = page
+    .locator(".file-row")
+    .filter({ has: page.locator('.file-name[data-path="Merge.cs"]') });
+  const notesRow = page
+    .locator(".file-row")
+    .filter({ has: page.locator('.file-name[data-path="notes.ts"]') });
+  await expect(mergeRow).toBeVisible({ timeout: 30000 });
+  await expect(
+    page.getByRole("button", { name: "合并更改", exact: true }),
+  ).toBeVisible();
+  await mergeRow.click();
   await expect(page.locator(".merge-view")).toBeVisible();
   await expect(page.locator(".merge-block-toolbar")).toContainText(
     "剩余 2 个冲突块",
@@ -136,8 +141,8 @@ try {
   await resultArea.focus();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("// manual merge\n");
-  await page.locator(".file-row").filter({ hasText: "notes.ts" }).click();
-  await page.locator(".file-row").filter({ hasText: "Merge.cs" }).click();
+  await notesRow.click();
+  await mergeRow.click();
   await expect(page.locator(".merge-note")).toContainText("恢复");
   expect(await fs.readFile(path.join(root, "Merge.cs"), "utf8")).toBe(initial);
   await fs.mkdir("artifacts", { recursive: true });
@@ -160,10 +165,7 @@ try {
   expect(
     (await service.execute("backups", { workspaceId: workspace.id })).length,
   ).toBeGreaterThan(0);
-  await page
-    .locator(".file-row")
-    .filter({ hasText: "notes.ts" })
-    .click({ button: "right" });
+  await notesRow.click({ button: "right" });
   await page
     .getByRole("menuitem", {
       name: "停止跟踪并忽略（保留本地文件）",

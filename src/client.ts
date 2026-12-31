@@ -26,6 +26,15 @@ const hiddenTasks = new Set([
   "revertPlan",
   "branches",
   "stashList",
+  "inProgress",
+  "tags",
+  "remotes",
+  "reflog",
+  "blame",
+  "compare",
+  "submodules",
+  "mergePreview",
+  "avatars",
 ]);
 export function unwrap<T>(result: Envelope<T>): T {
   if (!result.ok)

@@ -102,6 +102,10 @@ try {
   const page = await app.firstWindow();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  const group = (label) =>
+    page
+      .locator(".file-group-header")
+      .filter({ has: page.locator(`.group-label[aria-label="${label}"]`) });
   const openEditor = async () => {
     const toggle = page.getByRole("button", { name: "打开编辑器", exact: true });
     if (await toggle.isVisible().catch(() => false)) await toggle.click();
@@ -112,23 +116,47 @@ try {
   await expect(page.getByRole("heading", { name: /本地变更/ })).toBeVisible({
     timeout: 30000,
   });
+  // Layout preference persists per profile; reset it so the suite is repeatable.
+  await page.evaluate(() => localStorage.removeItem("revx.fileLayout"));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /本地变更/ })).toBeVisible({
+    timeout: 30000,
+  });
   // This suite exercises the flat list; files sit under folders by default.
   await page.getByRole("button", { name: "平铺显示", exact: true }).click();
-  await expect(page.locator(".file-visible-count")).toBeVisible({
-    timeout: 20000,
-  });
-  await expect(page.getByRole("combobox", { name: "状态筛选" })).toHaveText(
-    "修改",
+  // Groups replace the old status filter: three modified files plus one untracked.
+  await expect(page.locator(".commit-summary")).toHaveCount(0);
+  await expect(page.locator(".commit-submit .button-count")).toHaveCount(0);
+  await expect(page.locator(".sidebar-changes .commit-submit")).toHaveText(
+    "✓ 提交",
   );
-  await expect(page.locator(".file-row")).toHaveCount(3);
+  await expect(page.locator(".file-group-header").first()).toHaveCSS(
+    "height",
+    "22px",
+  );
+  await expect(page.locator(".file-row").first()).toHaveCSS("height", "22px");
+  await expect(page.locator(".file-row").first()).toHaveCSS(
+    "padding-right",
+    "12px",
+  );
+  expect(
+    await page
+      .locator(".file-list")
+      .evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  await expect(group("更改").locator(".group-count")).toHaveText("3");
+  await expect(group("合并更改").locator(".group-count")).toHaveText("0");
+  await expect(group("未跟踪的更改").locator(".group-count")).toHaveText("1");
+  await expect(page.locator(".file-list-heading")).toHaveCount(0);
+  await expect(page.locator(".list-summary")).toHaveCount(0);
+  await expect(
+    page.locator(".file-row input[type=checkbox]"),
+  ).toHaveCount(0);
+  await expect(page.locator(".file-row")).toHaveCount(4);
   await expect(page.locator(".workspace-tabs .tab span")).toHaveText("3");
   await expect(page.locator(".workspace-tabs .tab span").first()).toHaveText(
     "3",
   );
-  await page.getByRole("combobox", { name: "状态筛选" }).click();
-  await page.getByRole("option", { name: "全部变更", exact: true }).click();
-  await expect(page.locator(".file-row")).toHaveCount(3);
-  await expect(page.locator(".workspace-tabs .tab span")).toHaveText("3");
   await expect(page.locator(".projects .count").first()).toHaveText("3");
   await expect(
     page.locator(".workspace-actions .button-count:not(.incoming-count)"),
@@ -146,15 +174,59 @@ try {
   await expect(whitespaceToggle).toHaveAttribute("aria-pressed", "true");
   await whitespaceToggle.click();
   await expect(page.locator(".workspace-heading")).toHaveCSS("height", "74px");
-  await expect(page.locator(".file-row").first()).toHaveCSS("height", "44px");
+  await expect(page.locator(".file-row").first()).toHaveCSS("height", "22px");
   await fs.mkdir("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/desktop-light.png" });
-  const searchBox = await page.locator(".search-input").first().boundingBox();
-  const stateBox = await page
-    .getByRole("combobox", { name: "状态筛选" })
+  // The filter box is hidden by default; the funnel reveals it below the toolbar.
+  await expect(
+    page.getByRole("textbox", { name: "搜索文件", exact: true }),
+  ).toHaveCount(0);
+  const filterToggle = page.getByRole("button", {
+    name: "筛选文件",
+    exact: true,
+  });
+  await expect(filterToggle).toHaveAttribute("aria-pressed", "false");
+  await filterToggle.click();
+  await expect(filterToggle).toHaveAttribute("aria-pressed", "true");
+  const searchBox = await page
+    .locator(".file-filter-row .search-input")
     .boundingBox();
-  expect(stateBox.y).toBeGreaterThan(searchBox.y);
+  const providerBox = await page.locator(".project-entry").first().boundingBox();
+  const commitBox = await page.locator(".commit-box").boundingBox();
+  expect(searchBox.y).toBeGreaterThan(providerBox.y);
+  expect(searchBox.y).toBeLessThan(commitBox.y);
   expect(searchBox.width).toBeGreaterThan(240);
+  // The row stays a flex line: a global rule of equal specificity once turned
+  // it into a block stack and pushed the input and the clear button out of the
+  // box, under the commit box.
+  await expect(page.locator(".file-filter-row .search-input")).toHaveCSS(
+    "display",
+    "flex",
+  );
+  const inputBox = await page
+    .getByRole("textbox", { name: "搜索文件", exact: true })
+    .boundingBox();
+  const clearBox = await page
+    .locator(".file-filter-row .search-clear")
+    .boundingBox();
+  for (const child of [inputBox, clearBox]) {
+    expect(child.x).toBeGreaterThanOrEqual(searchBox.x);
+    expect(child.x + child.width).toBeLessThanOrEqual(
+      searchBox.x + searchBox.width,
+    );
+    expect(child.y).toBeGreaterThanOrEqual(searchBox.y);
+    expect(child.y + child.height).toBeLessThanOrEqual(
+      searchBox.y + searchBox.height,
+    );
+  }
+  expect(searchBox.y + searchBox.height).toBeLessThanOrEqual(commitBox.y);
+  // Icons live on the selected workspace entry row now.
+  await expect(
+    page.locator(".project-entry .project-entry-actions").getByRole("button", {
+      name: "筛选文件",
+      exact: true,
+    }),
+  ).toBeVisible();
   const firstFile = page.locator(".file-row").first();
   const fileBounds = await firstFile.boundingBox();
   await firstFile.click({ button: "right", position: { x: 90, y: 15 } });
@@ -176,8 +248,9 @@ try {
   );
   await page.keyboard.press("Escape");
   await expect(fileMenu).toHaveCount(0);
-  for (const checkbox of await page.locator(".file-row input:checked").all())
-    await checkbox.uncheck();
+  await expect(
+    page.locator(".file-row input[type=checkbox]"),
+  ).toHaveCount(0);
   await page
     .getByRole("textbox", { name: "搜索文件", exact: true })
     .fill("路由");
@@ -283,35 +356,36 @@ try {
         check.sameEditor && Math.abs(check.height - check.baseline) < 1,
     ),
   ).toBe(true);
-  await page
-    .getByRole("checkbox", { name: "选择 路由.ts", exact: true })
-    .check();
-  await page.getByRole("button", { name: "提交 1", exact: true }).click();
+  await page.getByRole("button", { name: "提交 3", exact: true }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "提交 1 个路径", exact: true }),
+    page.getByRole("button", { name: "提交 3 个路径", exact: true }),
   ).toBeDisabled();
   await page
+    .getByRole("dialog")
     .getByLabel("提交说明", { exact: true })
     .fill("完善路由\n补充历史入口");
   await page
-    .getByRole("button", { name: "提交 1 个路径", exact: true })
+    .getByRole("button", { name: "提交 3 个路径", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "提交成功", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("dialog").locator(".plan-file")).toContainText(
-    "路由.ts",
-  );
+  await expect(page.getByRole("dialog").locator(".plan-file")).toHaveCount(3);
+  await expect(
+    page.getByRole("dialog").locator(".plan-file").filter({ hasText: "路由.ts" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("dialog").locator(".plan-file").filter({ hasText: "README.md" }),
+  ).toBeVisible();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "完成", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
-  await expect(page.locator(".file-visible-count")).toBeVisible();
   await page
     .locator(".workspace-actions")
-    .getByRole("button", { name: /^拉取/ })
+    .getByRole("button", { name: /^更新/ })
     .click();
   await page
     .getByRole("dialog")
@@ -342,16 +416,6 @@ try {
   expect(monitorSettings.autoCheckUpdates).toBe(false);
   expect(monitorSettings.updateCheckMinutes).toBe(10);
   await page.getByRole("button", { name: "完成", exact: true }).click();
-  await page.getByRole("combobox", { name: "状态筛选" }).click();
-  await expect(page.locator(".select-content")).toHaveCSS(
-    "background-color",
-    "rgb(43, 43, 43)",
-  );
-  await expect(page.locator(".select-content")).toHaveCSS(
-    "color",
-    "rgb(232, 232, 232)",
-  );
-  await page.keyboard.press("Escape");
   const contrast = await page.evaluate(() => {
     const style = getComputedStyle(document.documentElement);
     const lum = (hex) => {
@@ -374,7 +438,7 @@ try {
   expect(Math.min(...contrast)).toBeGreaterThanOrEqual(4.5);
   await expect(page.locator(".file-name>span").first()).toHaveCSS(
     "font-size",
-    "14px",
+    "13px",
   );
   await page.screenshot({ path: "artifacts/desktop-dark.png" });
   await page.getByRole("button", { name: "版本历史", exact: true }).click();
@@ -390,6 +454,12 @@ try {
   await page.keyboard.press("Escape");
   await page.locator(".history-row").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "与上一版本比较" }).click();
+  const compareDialog = page.getByRole("dialog");
+  await expect(compareDialog).toContainText("选择此提交中的路径查看差异");
+  await compareDialog
+    .locator(".historical-path")
+    .filter({ hasText: "/路由.ts" })
+    .click();
   await openEditor();
   await page.getByRole("button", { name: /返回历史/ }).click();
   await page.locator(".history-row").last().click();
@@ -414,6 +484,15 @@ try {
     page.getByRole("combobox", { name: "原始版本", exact: true }),
   ).toHaveText("r1");
   await page.getByRole("combobox", { name: "目标版本", exact: true }).click();
+  // Dark palette for Select menus is checked on the history version picker.
+  await expect(page.locator(".select-content")).toHaveCSS(
+    "background-color",
+    "rgb(43, 43, 43)",
+  );
+  await expect(page.locator(".select-content")).toHaveCSS(
+    "color",
+    "rgb(232, 232, 232)",
+  );
   await page.getByRole("option", { name: "r1", exact: true }).click();
   await expect(
     page.getByRole("combobox", { name: "目标版本", exact: true }),
@@ -424,15 +503,20 @@ try {
   );
   await page.screenshot({ path: "artifacts/desktop-history.png" });
   await page.locator(".workspace-tabs .tab").first().click();
+  // 全部可提交文件已在上一提交中入库；再次修改 README.md 验证文件历史入口。
+  await fs.appendFile(path.join(root, "README.md"), "\n再次修改。\n");
+  await page.getByRole("button", { name: "刷新状态 (F5)", exact: true }).click();
   await page.locator(".file-row").filter({ hasText: "README.md" }).click();
   await page.getByRole("button", { name: "更多文件操作", exact: true }).click();
   await page
     .getByRole("menuitem", { name: "查看文件历史", exact: true })
     .click();
-  await expect(page.locator(".history-list .history-row")).toHaveCount(1);
-  await expect(page.locator(".filter-row")).toContainText("README.md");
-  await expect(page.locator(".history-list .history-row")).toContainText(
-    "初始化工作空间",
+  await expect(page.locator(".history-list .history-row")).toHaveCount(2);
+  await expect(page.locator(".change-panel .filter-row")).toContainText(
+    "README.md",
+  );
+  await expect(page.locator(".history-list .history-row").first()).toContainText(
+    "完善路由",
   );
   await page
     .locator(".historical-path")
@@ -440,16 +524,23 @@ try {
     .click();
   await expect(page.locator(".history-files-summary")).toBeVisible();
   await page.getByRole("button", { name: "返回历史记录", exact: true }).click();
-  await expect(page.locator(".history-list .history-row")).toHaveCount(1);
+  await expect(page.locator(".history-list .history-row")).toHaveCount(2);
   await expect(page.locator(".history-files-summary")).toHaveCount(0);
   await page.locator(".workspace-tabs .tab").first().click();
-  await page.getByRole("combobox", { name: "状态筛选" }).click();
-  await page.getByRole("option", { name: /^未跟踪/ }).click();
-  await expect(page.locator(".file-visible-count")).toHaveText("1 个文件");
+  await fs.writeFile(
+    path.join(root, "README.md"),
+    "# 工作空间\n\n支持真实 SVN 操作。\n",
+  );
+  await page.getByRole("button", { name: "刷新状态 (F5)", exact: true }).click();
+  // Untracked files sit in their own group instead of a status filter.
+  await expect(
+    page.getByRole("button", { name: "未跟踪的更改", exact: true }),
+  ).toBeVisible();
   await expect(page.locator(".workspace-tabs .tab span")).toHaveText("0");
+  await expect(group("未跟踪的更改").locator(".group-count")).toHaveText("1");
   await expect(
     page.locator(".workspace-actions .button-count:not(.incoming-count)"),
-  ).toHaveText("2");
+  ).toHaveText("0");
   await page.locator(".file-row").filter({ hasText: "新增.txt" }).click();
   await page.getByRole("button", { name: "更多文件操作" }).click();
   await page
@@ -460,12 +551,13 @@ try {
     .getByRole("button", { name: "添加", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "状态筛选" })).toHaveText(
-    "修改",
-  );
+  // Adding moves the file into the tracked group; empty groups stay visible.
   await expect(
-    page.locator(".file-row").filter({ hasText: "README.md" }),
+    page.getByRole("button", { name: "未跟踪的更改", exact: true }),
   ).toBeVisible();
+  await expect(group("未跟踪的更改").locator(".group-count")).toHaveText("0");
+  await expect(group("更改").locator(".group-count")).toHaveText("1");
+  await expect(page.locator(".file-row")).toHaveCount(1);
   await expect(
     page.locator(".file-row").filter({ hasText: "新增.txt" }),
   ).toBeVisible();
@@ -484,7 +576,8 @@ try {
   expect(bridgeState.bridge).toBe("object");
   const files = await service.execute("status", { workspaceId: "integration" });
   expect(files.some((f) => f.path === "路由.ts")).toBe(false);
-  expect(files.some((f) => f.path === "README.md")).toBe(true);
+  expect(files.some((f) => f.path === "README.md")).toBe(false);
+  expect(files.some((f) => f.path === "新增.txt")).toBe(true);
   await fs.writeFile(
     path.join(root, "Example.vue"),
     `<template>\n  <div class="title">{{ title }}</div>\n</template>\n<script setup lang="ts">\nconst title: string = "Vue sample";\n</script>\n<style scoped lang="scss">\n.title { color: red; }\n</style>\n`,
@@ -623,7 +716,9 @@ try {
   for (let index = 0; index < 40; index++)
     await fs.mkdir(path.join(root, `ignore-dir-${index}`));
   await page.getByLabel("更多工作副本操作", { exact: true }).click();
-  await page.getByRole("menuitem", { name: "忽略规则", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "忽略规则（svn:ignore）", exact: true })
+    .click();
   const ignoreDialog = page.getByRole("dialog", {
     name: "忽略规则",
     exact: true,
@@ -738,11 +833,11 @@ try {
           "隔离 preload",
           "utilityProcess 真实 SVN",
           "74px 顶栏",
-          "44px 文件行",
+          "22px 文件行",
           "Monaco 本地 worker",
           "文件搜索",
           "多行提交说明",
-          "只提交所选文件",
+          "提交全部可提交文件",
           "深色主题",
           "真实提交历史",
           "远端更新数量与自动检测开关、间隔保存",

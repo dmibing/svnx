@@ -23,6 +23,17 @@
   --orange: #b58639;
   --orange-bg: #fbf4e7;
   --shadow: 0 16px 60px #18243c26;
+  --input-bg: #ffffff;
+  --input-fg: #333333;
+  --focus-border: #007fd4;
+  --icon-fg: #424242;
+  --icon-hover-bg: rgba(184, 184, 184, 0.31);
+  --badge-bg: #c4c4c4;
+  --badge-fg: #333333;
+  --status-added: #81b88b;
+  --status-modified: #e2c08d;
+  --status-deleted: #c74e39;
+  --status-conflict: #e4676b;
   color-scheme: light;
 }
 .merge-view {
@@ -116,6 +127,13 @@
   --orange: #e3c080;
   --orange-bg: #382e1c;
   --shadow: 0 16px 60px #0008;
+  --input-bg: #3c3c3c;
+  --input-fg: #cccccc;
+  --focus-border: #007fd4;
+  --icon-fg: #c5c5c5;
+  --icon-hover-bg: rgba(90, 93, 94, 0.31);
+  --badge-bg: #4d4d4d;
+  --badge-fg: #ffffff;
   color: var(--text);
   background: var(--bg);
   color-scheme: dark;
@@ -254,6 +272,8 @@ select {
 }
 .sidebar {
   width: 216px;
+  height: 100%;
+  min-height: 0;
   flex-shrink: 0;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
@@ -301,37 +321,71 @@ select {
   white-space: nowrap;
 }
 .project {
-  margin-bottom: 4px;
+  margin-bottom: 0;
+  height: 32px;
+  padding: 0;
+  gap: 7px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
 }
 .project > span:nth-child(2) {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.project > svg {
+  color: var(--muted);
+  flex-shrink: 0;
 }
 .project:hover,
 .nav-item:hover {
   background: var(--hover);
 }
 .project.active {
-  background: var(--blue-bg);
-  color: var(--blue);
+  background: transparent;
+  color: var(--text);
 }
 .project.active > span:nth-child(2) {
   font-weight: 600;
 }
+.project-entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
 .count {
   margin-left: auto;
+  display: inline-block;
+  box-sizing: border-box;
+  padding: 3px 5px;
+  border-radius: 11px;
   font-size: 11px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 19px;
-  height: 17px;
+  min-width: 18px;
+  min-height: 18px;
+  line-height: 11px;
+  font-weight: normal;
+  text-align: center;
+  background: var(--badge-bg);
+  color: var(--badge-fg);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.count svg {
+  vertical-align: -3px;
+}
+.project .count:has(svg),
+.project.active .count:has(svg) {
+  background: transparent;
   color: var(--muted);
+  padding: 0;
 }
 .project.active .count {
-  color: var(--blue);
-  background: var(--bg);
-  border-radius: 3px;
+  background: var(--badge-bg);
+  color: var(--badge-fg);
 }
 .checkout-link {
   display: flex;
@@ -356,6 +410,22 @@ select {
 }
 .sidebar-bottom {
   margin-top: auto;
+}
+.sidebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 8px 2px;
+  border-top: 1px solid var(--line);
+}
+.sidebar-actions .icon-button {
+  width: 30px;
+  height: 30px;
+}
+.sidebar-bottom .sidebar-footer {
+  margin-top: 0;
+  border-top: 0;
+  padding: 6px 12px 12px;
 }
 .connection {
   margin: 0 12px 15px;
@@ -794,29 +864,48 @@ select optgroup {
 }
 .file-list {
   flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 .file-list-heading {
-  height: 29px;
+  height: 28px;
+  flex-shrink: 0;
   display: flex;
-  gap: 12px;
+  gap: 6px;
   align-items: center;
-  padding: 0 20px;
-  font-size: 11px;
+  padding: 0 10px;
+  font-size: 12px;
   letter-spacing: 0.5px;
   color: var(--muted);
   background: var(--surface);
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
-.file-list-heading > span:last-child {
-  margin-left: auto;
+.file-heading-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
 }
-.file-row {
-  height: 44px;
+.file-heading-caption {
+  font-weight: 600;
+}
+.file-heading-actions {
   display: flex;
   align-items: center;
-  padding: 0 20px;
+  gap: 0;
+  margin-left: auto;
+}
+.file-heading-actions .icon-button {
+  width: 24px;
+  height: 24px;
+}
+.file-row {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
   gap: 11px;
   border-bottom: 1px solid var(--line);
   border-left: 2px solid transparent;
@@ -832,21 +921,17 @@ select optgroup {
   object-fit: contain;
   image-rendering: pixelated;
 }
-.changes-empty-art { width:44px; height:44px; object-fit:contain; opacity:0.6; }
-:root[data-theme="dark"] .changes-empty-art { filter:invert(1); opacity:0.75; }
-.file-layout-actions {
-  display: flex;
-  margin-left: 8px;
-  gap: 2px;
+.changes-empty-art {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  opacity: 0.6;
 }
-.file-layout-actions .icon-button {
-  width: 24px;
-  height: 24px;
+:root[data-theme="dark"] .changes-empty-art {
+  filter: invert(1);
+  opacity: 0.75;
 }
-.file-layout-actions [aria-pressed="true"] {
-  background: var(--blue-bg);
-  color: var(--blue);
-}
+
 .tree-folder {
   gap: 7px;
 }
@@ -872,99 +957,52 @@ select optgroup {
 .tree-folder small {
   color: var(--muted);
 }
-.file-list-heading > span:nth-child(3) {
-  margin-left: auto;
-}
+
 .file-row.tree-folder,
 .file-row.tree-file {
-  height: 32px;
+  height: 22px;
 }
-.file-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  min-width: 0;
+.file-row .file-name > span {
+  font-size: 13px;
+  line-height: 17px;
 }
-.file-toolbar .search-row {
-  display: contents;
+.file-row .file-name small {
+  font-size: 11px;
+  line-height: 13px;
+  color: var(--muted);
 }
-.file-toolbar .search-input {
-  flex: 1;
-  min-width: 70px;
-}
-.file-toolbar .search-row > .icon-button {
-  order: 2;
-  flex-shrink: 0;
-}
-.file-toolbar .file-state-filter {
-  order: 1;
-  flex: 0 0 116px;
-  padding: 0;
-  min-width: 0;
-}
-.file-toolbar .file-state-filter > span {
-  width: 100%;
-}
-.file-toolbar .select-trigger {
-  width: 100%;
-  padding-left: 8px;
-  padding-right: 8px;
-  gap: 5px;
-}
-.compact-state-filter {
-  display: none;
-}
-.file-heading-name {
-  min-width: 0;
-}
-.file-state-heading {
-  margin-left: auto;
+.file-row.tree-file .file-name > span {
+  line-height: 18px;
 }
 @container files (max-width: 399px) {
-  .file-toolbar {
-    padding: 10px 12px;
-  }
-  .file-toolbar .file-state-filter {
-    display: none;
-  }
-  .file-list-heading {
-    min-height: 40px;
-    height: 40px;
-    padding: 0 12px;
-    gap: 8px;
-  }
-  .compact-state-filter {
-    display: block;
-    flex: 0 0 88px;
-  }
-  .compact-state-filter .select-trigger {
-    width: 100%;
-    padding: 0 6px;
-    gap: 4px;
-    min-height: 28px;
-    height: 28px;
-  }
-  .compact-state-filter .select-leading-icon {
-    display: none;
-  }
   .file-heading-name {
     flex: 1;
-    margin-left: 0 !important;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .file-heading-caption,
-  .file-state-heading {
-    display: none;
+  .file-group-header {
+    padding: 0 12px;
+    gap: 6px;
   }
-  .file-visible-count {
-    margin-left: 0;
+  .file-row {
+    padding: 0 12px;
+    gap: 8px;
   }
-  .file-layout-actions {
-    margin-left: 0;
-    gap: 0;
+  .file-row.tree-folder,
+  .file-row.tree-file {
+    gap: 6px;
+  }
+  .list-summary {
+    padding: 0 12px;
+  }
+  .file-actions {
+    padding: 0 10px;
+  }
+  .empty {
+    min-height: 140px;
+    padding: 16px 12px;
+    gap: 10px;
   }
 }
 .file-row.selected {
@@ -1011,29 +1049,34 @@ select optgroup {
   flex-shrink: 0;
   font-family: Consolas, monospace;
   letter-spacing: 0;
-}
-.badge.modified {
-  background: var(--blue-bg);
-  color: var(--blue);
-}
-.file-row.selected .badge.modified {
-  background: var(--bg);
-}
-.badge.added {
-  background: var(--green-bg);
-  color: var(--green);
-}
-.badge.deleted {
-  background: var(--red-bg);
-  color: var(--red);
-}
-.badge.untracked {
-  background: var(--hover);
+  background: transparent;
   color: var(--muted);
 }
+.badge.modified {
+  background: transparent;
+  color: var(--status-modified);
+}
+.badge.added,
+.badge.untracked,
+.badge.replaced {
+  background: transparent;
+  color: var(--status-added);
+}
+.badge.deleted,
+.badge.missing {
+  background: transparent;
+  color: var(--status-deleted);
+}
 .badge.conflict {
-  background: var(--orange-bg);
-  color: var(--orange);
+  background: transparent;
+  color: var(--status-conflict);
+}
+.badge.ignored,
+.badge.obstructed,
+.badge.incomplete,
+.badge.normal {
+  background: transparent;
+  color: var(--muted);
 }
 .list-summary {
   height: 37px;
@@ -1062,6 +1105,7 @@ select optgroup {
 }
 .file-actions {
   height: 45px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1404,6 +1448,12 @@ select optgroup {
   color: var(--soft);
   font-size: 11px;
 }
+/* 托管平台头像：与首字母圆圈同尺寸，铺满裁圆。 */
+img.avatar {
+  display: inline-block;
+  object-fit: cover;
+  background: none;
+}
 .revision-detail {
   padding: 31px;
   overflow: auto;
@@ -1723,45 +1773,101 @@ select optgroup {
   padding: 8px 0;
   font-size: 12px;
 }
+/* 偏好设置：宽而矮的卡片网格，窄窗口回落为两列或单列。 */
 .modal.settings-modal {
-  width: 780px;
+  width: min(1080px, calc(100vw - 60px));
   max-width: 100%;
+  max-height: min(680px, calc(100dvh - 48px));
+  padding: 20px 24px 0;
+}
+.settings-modal > header {
+  margin-bottom: 14px;
 }
 .settings-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 28px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
 }
-.settings-grid .settings-section {
+.settings-grid .settings-section,
+.settings-grid .settings-section:last-of-type,
+.settings-grid .settings-section:nth-child(n + 3) {
   min-width: 0;
   margin: 0;
-  padding: 16px 0 20px;
-}
-.settings-grid .settings-section:nth-child(n + 3) {
-  border-bottom: 0;
-  padding-bottom: 8px;
+  padding: 13px 15px 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 .settings-grid .settings-section h3 {
+  margin: 0 0 6px;
+}
+.settings-grid .settings-section > p:not(.modal-note) {
   margin: 0 0 10px;
 }
+.settings-grid .settings-appearance {
+  grid-column: span 2;
+  order: 1;
+}
+.settings-grid .settings-section:nth-child(2) {
+  order: 2;
+}
+.settings-grid .settings-diff {
+  order: 3;
+}
+.settings-grid .settings-ai {
+  grid-column: 1 / -1;
+  order: 4;
+}
+.settings-ai-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.settings-ai-fields .field-label {
+  margin: 0 0 6px;
+}
 .settings-grid .theme-options {
+  margin-top: 10px;
+}
+.settings-toggles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
   margin-top: 12px;
 }
-.settings-grid .theme-options button {
-  height: 72px;
-  gap: 8px;
+.settings-toggles .settings-update-check {
+  margin: 0;
+  padding: 12px 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  gap: 8px 14px;
+}
+.settings-toggles .settings-update-check > div:first-child {
+  min-width: 0;
+}
+.settings-modal .software-update-section {
+  margin-top: 12px;
+  padding: 12px 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 .settings-modal > footer {
-  margin-top: 16px;
-  padding-top: 14px;
+  position: sticky;
+  bottom: 0;
+  margin-top: 14px;
+  padding: 12px 0 20px;
+  background: var(--bg);
 }
-@media (max-width: 640px) {
+@media (max-width: 900px) {
   .settings-grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .settings-grid .settings-section:nth-child(3) {
-    border-bottom: 1px solid var(--line);
-    padding-bottom: 20px;
+  .settings-grid .settings-appearance,
+  .settings-grid .settings-ai {
+    grid-column: 1 / -1;
+  }
+  .settings-ai-fields,
+  .settings-toggles {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .settings-section {
@@ -1966,8 +2072,65 @@ kbd {
   flex-shrink: 0;
 }
 .projects {
-  max-height: 40vh;
-  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.project-entry {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  height: 32px;
+  flex-shrink: 0;
+  margin-bottom: 0;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+.project-entry:hover {
+  background: var(--hover);
+}
+.project-entry .project {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+  height: 32px;
+  padding: 0;
+  border-radius: 0;
+}
+.project-toggle {
+  width: 22px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted);
+  border-radius: 4px;
+}
+.project-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.sidebar-changes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: files;
+  margin: 0 0 8px;
+  padding-top: 6px;
+}
+.sidebar-changes > .file-filter-row,
+.sidebar-changes > .commit-box,
+.sidebar-changes > .file-list-heading,
+.sidebar-changes > .file-actions,
+.sidebar-changes > .list-summary {
+  flex-shrink: 0;
 }
 .workspace-path > span {
   overflow: hidden;
@@ -2465,12 +2628,28 @@ kbd {
   background-position-y: -84px;
   animation: status-cat-idle 3.2s steps(1) forwards;
 }
-@keyframes status-cat-walk { to { background-position-x: -112px; } }
+@keyframes status-cat-walk {
+  to {
+    background-position-x: -112px;
+  }
+}
 @keyframes status-cat-idle {
-  0%,24% { background-position-x: 0; }
-  25%,49% { background-position-x: -28px; }
-  50%,74% { background-position-x: -56px; }
-  75%,100% { background-position-x: -84px; }
+  0%,
+  24% {
+    background-position-x: 0;
+  }
+  25%,
+  49% {
+    background-position-x: -28px;
+  }
+  50%,
+  74% {
+    background-position-x: -56px;
+  }
+  75%,
+  100% {
+    background-position-x: -84px;
+  }
 }
 .status-cat[data-pose="walk"] .status-cat-button,
 .status-cat[data-pose="chase"] .status-cat-button {
@@ -2550,10 +2729,22 @@ kbd {
   justify-content: space-between;
   gap: 12px;
 }
-.software-update-heading h3 { margin: 0 0 6px; font-size: 13px; font-weight: 500; }
-.software-update-heading p { margin: 0; color: var(--muted); }
-.software-update-section > button, .software-update-section > div { margin-bottom: 10px; }
-.software-update-section .muted-caption { margin-top: 8px; }
+.software-update-heading h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.software-update-heading p {
+  margin: 0;
+  color: var(--muted);
+}
+.software-update-section > button,
+.software-update-section > div {
+  margin-bottom: 10px;
+}
+.software-update-section .muted-caption {
+  margin-top: 8px;
+}
 .software-update-notes {
   max-height: 260px;
   overflow: auto;
@@ -2563,22 +2754,71 @@ kbd {
   color: var(--soft);
   padding: 4px 10px 4px 0;
 }
-.software-update-notes p { margin: 8px 0; }
-.software-update-notes ul, .software-update-notes ol { margin: 8px 0; padding-left: 22px; }
-.software-update-notes li { margin: 4px 0; }
-.software-update-notes h1, .software-update-notes h2, .software-update-notes h3,
-.software-update-notes h4, .software-update-notes h5, .software-update-notes h6 {
-  font-size: 14px; font-weight: 600; margin: 12px 0 6px; color: var(--text);
+.software-update-notes p {
+  margin: 8px 0;
 }
-.software-update-notes code { font-size: 12px; background: var(--hover); padding: 1px 4px; border-radius: 3px; }
-.software-update-notes pre { overflow: auto; white-space: pre; background: var(--hover); padding: 8px 10px; border-radius: 4px; }
-.software-update-notes pre code { padding: 0; background: none; }
-.software-update-notes blockquote { margin: 8px 0; padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
-.software-update-notes table { border-collapse: collapse; display: block; overflow-x: auto; }
-.software-update-notes th, .software-update-notes td { padding: 4px 8px; border: 1px solid var(--line); text-align: left; }
-.software-update-notes > :first-child { margin-top: 0; }
-.software-update-notes > :last-child { margin-bottom: 0; }
-.software-update-confirm .button { margin-right: 8px; }
+.software-update-notes ul,
+.software-update-notes ol {
+  margin: 8px 0;
+  padding-left: 22px;
+}
+.software-update-notes li {
+  margin: 4px 0;
+}
+.software-update-notes h1,
+.software-update-notes h2,
+.software-update-notes h3,
+.software-update-notes h4,
+.software-update-notes h5,
+.software-update-notes h6 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 12px 0 6px;
+  color: var(--text);
+}
+.software-update-notes code {
+  font-size: 12px;
+  background: var(--hover);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.software-update-notes pre {
+  overflow: auto;
+  white-space: pre;
+  background: var(--hover);
+  padding: 8px 10px;
+  border-radius: 4px;
+}
+.software-update-notes pre code {
+  padding: 0;
+  background: none;
+}
+.software-update-notes blockquote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+}
+.software-update-notes table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+}
+.software-update-notes th,
+.software-update-notes td {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.software-update-notes > :first-child {
+  margin-top: 0;
+}
+.software-update-notes > :last-child {
+  margin-bottom: 0;
+}
+.software-update-confirm .button {
+  margin-right: 8px;
+}
 .file-history {
   font-size: 11px;
   color: var(--muted);
@@ -2587,7 +2827,7 @@ kbd {
   outline: none;
 }
 .file-row {
-  height: 44px;
+  height: 34px;
 }
 .file-name {
   gap: 3px;
@@ -2980,6 +3220,35 @@ kbd {
   align-items: center;
   gap: 2px;
 }
+.vcs-switch {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  margin-right: 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.vcs-switch button {
+  height: 100%;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+}
+.vcs-switch button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.vcs-switch button.active {
+  color: var(--text);
+  background: var(--badge-bg);
+  font-weight: 600;
+}
 .sidebar-rail {
   width: 36px;
   flex-shrink: 0;
@@ -3054,6 +3323,239 @@ kbd {
   font-size: 10px;
   color: var(--muted);
   white-space: nowrap;
+}
+
+/* Commit split button: the caret opens the VS Code style commit menu. */
+.commit-submit-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.commit-submit-row .commit-submit {
+  flex: 1;
+  min-width: 0;
+}
+.commit-submit-caret {
+  min-height: 0;
+  padding: 0 8px;
+}
+/* Rendered in a portal, so it escapes the sidebar's clipping and stacking. */
+.commit-menu {
+  position: fixed;
+  bottom: auto;
+  right: auto;
+  z-index: 200;
+  min-width: 168px;
+}
+
+/* Status bar sync indicator: outgoing and incoming commits, or publishing. */
+.footer-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.footer-sync:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Bottom-right Git status: pending changes and the current branch. */
+.footer-changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.footer-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.footer-branch:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Status bar fly-outs, rendered in a portal above the status bar. */
+.status-menu {
+  position: fixed;
+  bottom: auto;
+  right: auto;
+  z-index: 200;
+  min-width: 200px;
+  /* 高度随内容变化，只在超出状态栏上方可用空间时才滚动。 */
+  max-height: calc(100vh - 56px);
+  overflow-y: auto;
+  /* 只允许纵向滚动：横向一旦可滚，标签与分支名会被裁掉左边。 */
+  overflow-x: hidden;
+}
+.status-menu-section {
+  padding: 6px 9px 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.status-menu-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+/* 选择器要压过 .dropdown button 的 width: 100% 与 hover 底色，所以带上 .status-menu。 */
+.status-menu .status-menu-tab {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 6px 10px 5px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  font-size: 12px;
+  color: var(--soft);
+}
+.status-menu .status-menu-tab:hover {
+  background: none;
+  color: var(--text);
+}
+.status-menu .status-menu-tab[aria-selected="true"] {
+  color: var(--text);
+  font-weight: 500;
+  border-bottom-color: var(--blue);
+}
+.status-menu-title {
+  padding: 4px 9px 6px;
+  font-size: 11px;
+  color: var(--soft);
+}
+.status-menu-separator {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--line);
+}
+.status-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.status-menu-check {
+  display: inline-flex;
+  justify-content: center;
+  width: 14px;
+  flex-shrink: 0;
+}
+.status-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 分支选择器在本地与远程之间切换时保持同一宽度。 */
+.status-menu-branches {
+  width: 340px;
+  max-width: calc(100vw - 32px);
+}
+
+/* An unfinished operation stays visible above the change list. */
+.progress-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 12px 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--soft);
+  flex-shrink: 0;
+}
+.progress-banner strong {
+  color: var(--text);
+  font-size: 12px;
+}
+.progress-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Blame entry in the diff heading. */
+.diff-blame {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/* Commit graph: lanes are drawn per row, the dot marks the commit. */
+.history-graph {
+  position: absolute;
+  left: 8px;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+.history-graph-lines {
+  display: block;
+  overflow: visible;
+}
+.graph-lane {
+  stroke: var(--blue);
+  stroke-width: 1.5;
+  opacity: 0.75;
+}
+.graph-lane.lane-1 {
+  stroke: var(--green);
+}
+.graph-lane.lane-2 {
+  stroke: var(--orange);
+}
+.graph-lane.lane-3 {
+  stroke: var(--red);
+}
+.graph-lane.lane-4 {
+  stroke: var(--soft);
+}
+.history-graph-dot {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--blue);
+  border: 1px solid var(--bg);
+}
+.history-graph-dot.merge {
+  background: var(--bg);
+  border-color: var(--blue);
+}
+.history-ref {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  white-space: nowrap;
+  background: var(--blue-bg);
+  color: var(--blue);
+}
+.history-ref.tag {
+  background: var(--orange-bg);
+  color: var(--orange);
+}
+.history-ref.head {
+  background: var(--green-bg);
+  color: var(--green);
 }
 
 .sidebar-version-actions {
@@ -3213,7 +3715,6 @@ kbd {
   box-shadow: none;
 }
 
-
 /* Additional themes. Every block mirrors the variable set above so any component
    that reads the custom properties follows the active theme. */
 :root[data-theme="vscode-dark"] {
@@ -3234,6 +3735,13 @@ kbd {
   --orange: #d7ba7d;
   --orange-bg: #3a3120;
   --shadow: 0 16px 60px #0009;
+  --input-bg: #3c3c3c;
+  --input-fg: #cccccc;
+  --focus-border: #007fd4;
+  --icon-fg: #c5c5c5;
+  --icon-hover-bg: rgba(90, 93, 94, 0.31);
+  --badge-bg: #4d4d4d;
+  --badge-fg: #ffffff;
   color: var(--text);
   background: var(--bg);
   color-scheme: dark;
@@ -3256,6 +3764,13 @@ kbd {
   --orange: #b27c00;
   --orange-bg: #fdf3e0;
   --shadow: 0 16px 60px #18243c26;
+  --input-bg: #ffffff;
+  --input-fg: #333333;
+  --focus-border: #007fd4;
+  --icon-fg: #424242;
+  --icon-hover-bg: rgba(184, 184, 184, 0.31);
+  --badge-bg: #c4c4c4;
+  --badge-fg: #333333;
   color: var(--text);
   background: var(--bg);
   color-scheme: light;
@@ -3278,6 +3793,13 @@ kbd {
   --orange: #fd971f;
   --orange-bg: #3d2e1a;
   --shadow: 0 16px 60px #000a;
+  --input-bg: #3e3d32;
+  --input-fg: #f8f8f2;
+  --focus-border: var(--blue);
+  --icon-fg: var(--soft);
+  --icon-hover-bg: var(--hover);
+  --badge-bg: var(--line);
+  --badge-fg: var(--text);
   color: var(--text);
   background: var(--bg);
   color-scheme: dark;
@@ -3300,7 +3822,311 @@ kbd {
   --orange: #b58900;
   --orange-bg: #f7efd6;
   --shadow: 0 16px 60px #07364226;
+  --input-bg: var(--bg);
+  --input-fg: var(--text);
+  --focus-border: var(--blue);
+  --icon-fg: var(--soft);
+  --icon-hover-bg: var(--hover);
+  --badge-bg: var(--line);
+  --badge-fg: var(--text);
   color: var(--text);
   background: var(--bg);
   color-scheme: light;
+}
+
+/* Sidebar changes: VS Code's source control view.
+   Values come from vscode/src/vs/workbench/contrib/scm/browser/media/scm.css,
+   base/browser/ui/countBadge/countBadge.css, button.css and inputBox.css:
+   22px rows, 13px names on a single line, 12px side padding and no row
+   separators. Nothing here may wrap or scroll sideways at 280px. */
+.sidebar-changes .file-list {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Rows: group headers, folders and files share one metric. */
+.sidebar-changes .resource-group,
+.sidebar-changes .file-row {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 12px;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 22px;
+}
+.sidebar-changes .resource-group {
+  cursor: default;
+}
+.sidebar-changes .resource-group:hover,
+.sidebar-changes .file-row:hover {
+  background: var(--hover);
+}
+.sidebar-changes .file-row.selected {
+  background: var(--blue-bg);
+}
+.sidebar-changes .file-row > svg,
+.sidebar-changes .file-row .type-file-icon,
+.sidebar-changes .tree-folder-label svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.sidebar-changes .name,
+.sidebar-changes .tree-folder-label,
+.sidebar-changes .file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 22px;
+}
+.sidebar-changes .tree-folder-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-changes .tree-folder-label span,
+.sidebar-changes .file-name > span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 22px;
+}
+.sidebar-changes .file-row .file-name > span,
+.sidebar-changes .file-row.tree-file .file-name > span {
+  line-height: 22px;
+}
+.sidebar-changes .file-name {
+  display: block;
+}
+.sidebar-changes .file-name .property-indicator {
+  margin-left: 4px;
+  font-size: 11px;
+  line-height: 22px;
+}
+
+/* Status letter: plain colour, 16px column, no background. */
+.sidebar-changes .badge.decoration-icon {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  margin: 0 3px 0 5px;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+/* Group count badge. */
+.sidebar-changes .resource-group > .count {
+  margin: 0 3px 0 auto;
+}
+
+/* Row actions stay hidden until the row is hovered or focused. */
+.sidebar-changes .file-row .actions,
+.sidebar-changes .resource-group .actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.sidebar-changes .file-row:hover .actions,
+.sidebar-changes .file-row:focus-within .actions,
+.sidebar-changes .resource-group:hover .actions,
+.sidebar-changes .resource-group:focus-within .actions {
+  display: flex;
+}
+
+/* Icon buttons: 22x22, 16px glyphs, no resting background. */
+.sidebar-changes .icon-button,
+.project-entry-actions .icon-button,
+.project-entry .project-remove,
+.project-toggle {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--icon-fg);
+}
+.sidebar-changes .icon-button svg,
+.project-entry-actions .icon-button svg,
+.project-entry .project-remove svg,
+.project-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+.sidebar-changes .icon-button:hover:not(:disabled),
+.sidebar-changes .icon-button:focus-visible,
+.project-entry-actions .icon-button:hover:not(:disabled),
+.project-entry-actions .icon-button:focus-visible,
+.project-entry .project-remove:hover:not(:disabled),
+.project-entry .project-remove:focus-visible,
+.project-toggle:hover,
+.project-toggle:focus-visible {
+  background: var(--icon-hover-bg);
+  color: var(--icon-fg);
+  outline: none;
+}
+.sidebar-changes .icon-button:disabled,
+.project-entry-actions .icon-button:disabled,
+.sidebar-changes .button:disabled {
+  opacity: 0.4;
+}
+
+/* Provider row: the workspace name gives way before the icons do. */
+.project-entry {
+  padding: 0 12px;
+}
+.project-entry .project {
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+}
+.project-entry .project > span:nth-child(2) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.project-entry-actions {
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+/* Removes the folder from the list only; the dialog says nothing is deleted. */
+.project-entry .project-remove {
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+/* Filter box, revealed by the funnel. */
+.sidebar-changes .file-filter-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 4px 12px 6px;
+}
+.sidebar-changes .file-filter-row .search-input {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 2px 0 6px;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--icon-fg);
+}
+.sidebar-changes .file-filter-row .search-input:focus-within {
+  border-color: var(--focus-border);
+}
+.sidebar-changes .file-filter-row .search-input > svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--icon-fg);
+}
+.sidebar-changes .file-filter-row .search-input input {
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--input-fg);
+  font-size: 13px;
+  line-height: 16px;
+  outline: none;
+}
+.sidebar-changes .file-filter-row .search-input input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* Commit input and the full-width commit button, 8px apart. */
+.sidebar-changes .commit-box {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+  padding: 4px 12px 8px;
+}
+.sidebar-changes .commit-message-row {
+  position: relative;
+  display: block;
+}
+.sidebar-changes .commit-message-row textarea {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 4px 28px 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--input-fg);
+  font-size: 13px;
+  line-height: 16px;
+  resize: vertical;
+  outline: none;
+}
+.sidebar-changes .commit-message-row textarea:focus {
+  border-color: var(--focus-border);
+}
+.sidebar-changes .commit-message-row textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.sidebar-changes .commit-ai {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+.sidebar-changes .button {
+  min-height: 0;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.sidebar-changes .commit-submit {
+  width: 100%;
+  background: #007acc;
+  color: #ffffff;
+}
+.sidebar-changes .commit-submit:hover:not(:disabled) {
+  background: #0062a3;
+}
+
+/* Quiet footer for the file-wide actions. */
+.sidebar-changes .file-actions {
+  height: 28px;
+  padding: 0 12px;
+  gap: 4px;
+  border-top: 0;
+}
+.sidebar-changes .file-actions .button {
+  background: transparent;
+  color: var(--soft);
+}
+.sidebar-changes .file-actions .button:hover:not(:disabled) {
+  background: var(--icon-hover-bg);
 }

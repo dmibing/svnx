@@ -209,8 +209,8 @@ export default function IgnoreRulesDialog({
           ) : (
             <>
               <p className="modal-note">
-                {property} · 按文件名匹配，支持 *、?、[abc]；不支持 Git
-                的路径、! 反向排除或 # 注释语法。已跟踪文件不受影响。
+                {property} · 按文件名匹配，支持 *、?、[abc]；不支持路径、!
+                反向排除或 # 注释语法。已跟踪文件不受影响。
               </p>
               {property === "svn:global-ignores" && (
                 <p className="modal-note">

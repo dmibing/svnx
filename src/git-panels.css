@@ -1,0 +1,312 @@
+.git-panels-list {
+  max-height: 280px;
+}
+.git-panels-empty {
+  height: auto;
+  min-height: 96px;
+  padding: 18px;
+}
+.git-panel-row {
+  align-items: flex-start;
+  padding: 8px 10px;
+}
+.git-panel-row .git-branch-actions {
+  padding-top: 1px;
+}
+.git-panel-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.git-panel-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.git-panel-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.git-panel-title {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.git-panel-mono {
+  font-family: Consolas, "Cascadia Code", "Microsoft YaHei UI", monospace;
+  font-weight: 400;
+}
+.git-panel-sha {
+  flex-shrink: 0;
+  font-family: Consolas, "Cascadia Code", "Microsoft YaHei UI", monospace;
+  font-size: 11px;
+  color: var(--soft);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.git-panel-date {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.git-panel-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--soft);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.git-panel-url {
+  font-family: Consolas, "Cascadia Code", "Microsoft YaHei UI", monospace;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.git-panels-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.git-panels-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.git-panels-field-wide {
+  grid-column: 1 / -1;
+}
+.git-panels-field-label {
+  font-size: 12px;
+  color: var(--soft);
+}
+.git-panels-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.git-panels-form-actions .button.primary {
+  margin-left: auto;
+}
+.git-panels-check {
+  margin: 0;
+}
+.git-panel-edit {
+  flex: 1;
+  width: 100%;
+  flex-wrap: nowrap;
+}
+.git-panel-edit .text-input {
+  flex: 1;
+  min-width: 120px;
+  padding: 6px 9px;
+}
+.git-panels-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.git-panels-section-head .field-label {
+  margin: 0;
+}
+.git-submodule-status {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.git-submodule-status.initialized {
+  color: var(--green);
+  background: var(--green-bg);
+}
+.git-submodule-status.uninitialized {
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.git-submodule-status.modified {
+  color: var(--orange);
+  background: var(--orange-bg);
+}
+
+.git-blame-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+}
+.git-blame-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+.git-blame-header > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.git-blame-header .section-eyebrow {
+  color: var(--soft);
+  font-size: 11px;
+}
+.git-blame-path {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-blame-view > .warning-box {
+  margin: 10px 14px 0;
+}
+.git-blame-view > .empty {
+  flex: 1;
+  height: auto;
+}
+.git-blame-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+.git-blame-code {
+  min-width: 100%;
+  width: max-content;
+  padding: 6px 0;
+}
+.git-blame-line {
+  display: flex;
+  align-items: baseline;
+  width: 100%;
+  min-width: 100%;
+  margin: 0;
+  padding: 0 16px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: Consolas, "Cascadia Code", "Microsoft YaHei UI", monospace;
+  font-size: 12.5px;
+  line-height: 21px;
+  text-align: left;
+  white-space: pre;
+  tab-size: 4;
+  cursor: pointer;
+}
+.git-blame-line:hover {
+  background: var(--hover);
+}
+.git-blame-line.selected {
+  background: var(--blue-bg);
+}
+.git-blame-line:focus-visible {
+  outline: 1px solid var(--blue);
+  outline-offset: -1px;
+}
+.git-blame-number {
+  flex-shrink: 0;
+  width: 54px;
+  padding-right: 12px;
+  text-align: right;
+  color: var(--muted);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  user-select: none;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.git-blame-line.selected .git-blame-number {
+  background: var(--blue-bg);
+}
+.git-blame-line.uncommitted .git-blame-number {
+  color: var(--orange);
+}
+.git-blame-text {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+.git-blame-decoration {
+  flex-shrink: 0;
+  margin-left: 3ch;
+  padding-left: 1ch;
+  color: var(--muted);
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-size: 11.5px;
+  font-style: italic;
+  white-space: nowrap;
+}
+.git-blame-uncommitted {
+  flex-shrink: 0;
+  margin-left: 3ch;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--orange);
+  background: var(--orange-bg);
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.git-blame-detail {
+  flex-shrink: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.git-blame-detail-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--soft);
+}
+.git-blame-detail-head strong {
+  font-size: 13px;
+  color: var(--text);
+}
+.git-blame-detail-sha {
+  font-family: Consolas, "Cascadia Code", "Microsoft YaHei UI", monospace;
+  font-size: 11px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.git-blame-detail-message {
+  margin: 0;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

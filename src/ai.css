@@ -14,14 +14,10 @@
   margin: 8px 0;
 }
 .vcs-badge {
-  margin-left: auto;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  padding: 1px 5px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  color: var(--soft);
+  font-size: 11px;
+  color: var(--muted);
   flex-shrink: 0;
+  font-weight: 400;
 }
 .branch-chip {
   margin-left: 8px;

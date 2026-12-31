@@ -6,13 +6,16 @@ import SoftwareUpdate from "./SoftwareUpdate";
 import { bridge, unwrap, useClient } from "../client";
 import { themes } from "../themes";
 import { getAiKey, setAiKey } from "../ai";
-import type { Credentials, Settings, Workspace } from "../types";
+import { vcsNames } from "../i18n/zh-CN";
+import type { Credentials, Settings, Vcs, Workspace } from "../types";
 import type { Execute } from "./Operations";
 export function SettingsDialog({
+  vcs,
   onClose,
   onError,
   onBackups,
 }: {
+  vcs: Vcs;
   onClose: () => void;
   onError: (e: Error) => void;
   onBackups: () => void;
@@ -55,7 +58,7 @@ export function SettingsDialog({
       className="settings-modal"
     >
       <div className="settings-grid">
-        <div className="settings-section">
+        <div className="settings-section settings-appearance">
           <h3>外观</h3>
           <p>选择工作空间的配色方案。</p>
           <div className="theme-options">
@@ -88,110 +91,119 @@ export function SettingsDialog({
             })}
           </div>
         </div>
-        <div className="settings-section">
-          <h3>SVN 命令行引擎</h3>
-          <p className="break-path">
-            {settings.svnPath} · {engine || "未检测到"}
-          </p>
-          {engineError && <p className="inline-warning">{engineError}</p>}
-          <button
-            className="button"
-            disabled={b}
-            onClick={() =>
-              void action(async () => {
-                const next = unwrap(await bridge().chooseEngine());
-                if (next)
-                  set({
-                    settings: { ...settings, svnPath: next.path },
-                    engine: next.version,
-                    engineError: "",
-                  });
-              })
-            }
-          >
-            <FolderOpen size={14} />
-            选择 SVN 1.14+ 可执行文件
-          </button>
-        </div>
-        <div className="settings-section">
-          <h3>Git 命令行引擎</h3>
-          <p className="break-path">
-            {settings.gitPath} · {gitEngine || "未检测到"}
-          </p>
-          {gitEngineError && (
-            <p className="inline-warning">{gitEngineError}</p>
-          )}
-          <button
-            className="button"
-            disabled={b}
-            onClick={() =>
-              void action(async () => {
-                const next = unwrap(await bridge().chooseGitEngine());
-                if (next)
-                  set({
-                    settings: { ...settings, gitPath: next.path },
-                    gitEngine: next.version,
-                    gitEngineError: "",
-                  });
-              })
-            }
-          >
-            <FolderOpen size={14} />
-            选择 Git 2.20+ 可执行文件
-          </button>
-        </div>
-        <div className="settings-section">
+        {vcs === "svn" ? (
+          <div className="settings-section">
+            <h3>SVN 命令行引擎</h3>
+            <p className="break-path">
+              {settings.svnPath} · {engine || "未检测到"}
+            </p>
+            {engineError && <p className="inline-warning">{engineError}</p>}
+            <button
+              className="button"
+              disabled={b}
+              onClick={() =>
+                void action(async () => {
+                  const next = unwrap(await bridge().chooseEngine());
+                  if (next)
+                    set({
+                      settings: { ...settings, svnPath: next.path },
+                      engine: next.version,
+                      engineError: "",
+                    });
+                })
+              }
+            >
+              <FolderOpen size={14} />
+              选择 SVN 1.14+ 可执行文件
+            </button>
+          </div>
+        ) : (
+          <div className="settings-section">
+            <h3>Git 命令行引擎</h3>
+            <p className="break-path">
+              {settings.gitPath} · {gitEngine || "未检测到"}
+            </p>
+            {gitEngineError && (
+              <p className="inline-warning">{gitEngineError}</p>
+            )}
+            <button
+              className="button"
+              disabled={b}
+              onClick={() =>
+                void action(async () => {
+                  const next = unwrap(await bridge().chooseGitEngine());
+                  if (next)
+                    set({
+                      settings: { ...settings, gitPath: next.path },
+                      gitEngine: next.version,
+                      gitEngineError: "",
+                    });
+                })
+              }
+            >
+              <FolderOpen size={14} />
+              选择 Git 2.20+ 可执行文件
+            </button>
+          </div>
+        )}
+        <div className="settings-section settings-ai">
           <h3>AI 助手</h3>
           <p>用于在提交弹窗中根据当前变更生成提交说明。</p>
-          <label className="field-label" htmlFor="ai-base-url">
-            接口地址
-          </label>
-          <input
-            id="ai-base-url"
-            className="text-input"
-            placeholder="https://api.openai.com/v1"
-            value={aiBaseUrl}
-            onChange={(event) => {
-              const value = event.target.value;
-              setAiBaseUrl(value);
-              savePatch({ aiBaseUrl: value });
-            }}
-          />
-          <label className="field-label" htmlFor="ai-model">
-            模型
-          </label>
-          <input
-            id="ai-model"
-            className="text-input"
-            placeholder="gpt-4o-mini"
-            value={aiModel}
-            onChange={(event) => {
-              const value = event.target.value;
-              setAiModel(value);
-              savePatch({ aiModel: value });
-            }}
-          />
-          <label className="field-label" htmlFor="ai-key">
-            API 密钥
-          </label>
-          <input
-            id="ai-key"
-            className="text-input"
-            type="password"
-            autoComplete="off"
-            placeholder="sk-…"
-            value={aiKey}
-            onChange={(event) => {
-              const value = event.target.value;
-              setAiKeyValue(value);
-              setAiKey(value);
-            }}
-          />
-          <p className="modal-note">
-            密钥仅在本次运行内保留，不写入设置文件。
-          </p>
+          <div className="settings-ai-fields">
+            <div>
+              <label className="field-label" htmlFor="ai-base-url">
+                接口地址
+              </label>
+              <input
+                id="ai-base-url"
+                className="text-input"
+                placeholder="https://api.openai.com/v1"
+                value={aiBaseUrl}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setAiBaseUrl(value);
+                  savePatch({ aiBaseUrl: value });
+                }}
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="ai-model">
+                模型
+              </label>
+              <input
+                id="ai-model"
+                className="text-input"
+                placeholder="gpt-4o-mini"
+                value={aiModel}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setAiModel(value);
+                  savePatch({ aiModel: value });
+                }}
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="ai-key">
+                API 密钥
+              </label>
+              <input
+                id="ai-key"
+                className="text-input"
+                type="password"
+                autoComplete="off"
+                placeholder="sk-…"
+                value={aiKey}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setAiKeyValue(value);
+                  setAiKey(value);
+                }}
+              />
+            </div>
+          </div>
+          <p className="modal-note">密钥仅在本次运行内保留，不写入设置文件。</p>
         </div>
-        <div className="settings-section">
+        <div className="settings-section settings-diff">
           <h3>外部差异工具</h3>
           <p className="break-path">
             {settings.externalTool ||
@@ -211,86 +223,90 @@ export function SettingsDialog({
             选择差异工具
           </button>
         </div>
-        <div className="settings-section">
-          <h3>还原备份</h3>
-          <p>
-            每次最多 512 MB，每个工作副本最多 2
-            GB。达到上限会停止操作；不会自动删除旧备份。
-          </p>
+      </div>
+      <div className="settings-toggles">
+        <div className="settings-update-check">
+          <div>
+            <h3>还原备份</h3>
+            <p>
+              每次最多 512 MB，每个工作副本最多 2
+              GB。达到上限会停止操作；不会自动删除旧备份。
+            </p>
+          </div>
           <button className="button" onClick={onBackups}>
             查看当前工作副本备份
           </button>
         </div>
-      </div>
-      <div className="settings-update-check">
-        <div>
-          <h3>猫咪摆件</h3>
-          <p>
-            蓝白英短会慢慢散步，偶尔追追小老鼠；点击互动，无声音。阅读代码时保持安静。
-          </p>
+        <div className="settings-update-check">
+          <div>
+            <h3>猫咪摆件</h3>
+            <p>
+              蓝白英短会慢慢散步，偶尔追追小老鼠；点击互动，无声音。阅读代码时保持安静。
+            </p>
+          </div>
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={settings.statusCat ?? true}
+              disabled={b}
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                void action(async () =>
+                  set({
+                    settings: unwrap(
+                      await bridge().settings({ statusCat: enabled }),
+                    ),
+                  }),
+                );
+              }}
+            />
+            显示猫咪摆件
+          </label>
         </div>
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={settings.statusCat ?? true}
-            disabled={b}
-            onChange={(event) => {
-              const enabled = event.target.checked;
-              void action(async () =>
-                set({
-                  settings: unwrap(
-                    await bridge().settings({ statusCat: enabled }),
-                  ),
-                }),
-              );
-            }}
-          />
-          显示猫咪摆件
-        </label>
-      </div>
-      <div className="settings-update-check">
-        <div>
-          <h3>远端更新检测</h3>
-          <p>后台检测待更新路径，不会自动拉取文件。</p>
-        </div>
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={settings.autoCheckUpdates ?? true}
-            disabled={b}
-            onChange={(event) => {
-              const enabled = event.target.checked;
+        <div className="settings-update-check">
+          <div>
+            <h3>远端更新检测</h3>
+            <p>后台检测待更新路径，不会自动拉取文件。</p>
+          </div>
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={settings.autoCheckUpdates ?? true}
+              disabled={b}
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                void action(async () => {
+                  set({
+                    settings: unwrap(
+                      await bridge().settings({ autoCheckUpdates: enabled }),
+                    ),
+                  });
+                });
+              }}
+            />
+            自动检测
+          </label>
+          <Select
+            label="更新检测间隔"
+            disabled={b || !(settings.autoCheckUpdates ?? true)}
+            value={String(settings.updateCheckMinutes || 5)}
+            onValueChange={(value) =>
               void action(async () => {
                 set({
                   settings: unwrap(
-                    await bridge().settings({ autoCheckUpdates: enabled }),
+                    await bridge().settings({
+                      updateCheckMinutes: Number(value),
+                    }),
                   ),
                 });
-              });
-            }}
+              })
+            }
+            options={[1, 5, 10, 15, 30, 60].map((value) => ({
+              value: String(value),
+              label: `每 ${value} 分钟`,
+            }))}
           />
-          自动检测
-        </label>
-        <Select
-          label="更新检测间隔"
-          disabled={b || !(settings.autoCheckUpdates ?? true)}
-          value={String(settings.updateCheckMinutes || 5)}
-          onValueChange={(value) =>
-            void action(async () => {
-              set({
-                settings: unwrap(
-                  await bridge().settings({
-                    updateCheckMinutes: Number(value),
-                  }),
-                ),
-              });
-            })
-          }
-          options={[1, 5, 10, 15, 30, 60].map((value) => ({
-            value: String(value),
-            label: `每 ${value} 分钟`,
-          }))}
-        />
+        </div>
       </div>
       <SoftwareUpdate />
       <footer>
@@ -395,11 +411,13 @@ export function CheckoutDialog({
   );
 }
 export function AuthDialog({
+  vcs,
   certificate,
   details,
   onSubmit,
   onClose,
 }: {
+  vcs: Vcs;
   certificate: boolean;
   details: string;
   onSubmit: (credentials: Credentials) => Promise<void>;
@@ -411,7 +429,7 @@ export function AuthDialog({
     [busy, setBusy] = useState(false);
   return (
     <Dialog
-      title={certificate ? "核对服务器证书" : "SVN 认证"}
+      title={certificate ? "核对服务器证书" : `${vcsNames[vcs] || vcs} 认证`}
       onClose={onClose}
       busy={busy}
     >

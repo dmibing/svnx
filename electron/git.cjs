@@ -9,6 +9,7 @@ const { gitSchemas } = require("./contracts.cjs");
 const { BackupStore } = require("./backup.cjs");
 const { diffBudget, statusEntryBudget, limits } = require("./memory.cjs");
 const { decode, hash } = require("./svn.cjs");
+const { resolveAvatars } = require("./avatars.cjs");
 
 const empty = () => Buffer.alloc(0);
 const slashes = (value) => value.replaceAll("\\", "/");
@@ -119,6 +120,40 @@ function parseStatus(buffer, prefix) {
     copied: false,
     lock: null,
   });
+  // A path with both index (X) and worktree (Y) changes is reported twice so
+  // the UI can list it under both "staged" and "changes".
+  const pushChange = (rel, xy, orig) => {
+    if (rel === null) return;
+    const x = xy[0] || ".";
+    const y = xy[1] || ".";
+    const moved = orig !== undefined ? { movedFrom: orig, movedTo: rel } : {};
+    if (x !== "." && y !== ".") {
+      entries.push({
+        ...base(),
+        id: `${rel}#index`,
+        path: rel,
+        status: mapXY(x, "."),
+        staged: true,
+        ...moved,
+      });
+      entries.push({
+        ...base(),
+        id: `${rel}#worktree`,
+        path: rel,
+        status: mapXY(".", y),
+        staged: false,
+      });
+      return;
+    }
+    entries.push({
+      ...base(),
+      id: rel || ".",
+      path: rel,
+      status: mapXY(x, y),
+      staged: x !== ".",
+      ...moved,
+    });
+  };
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (!token || token.startsWith("# ")) continue;
@@ -157,33 +192,14 @@ function parseStatus(buffer, prefix) {
       const parts = token.split(" ");
       const xy = parts[1] || "..";
       const rel = local(parts.slice(8).join(" "));
-      if (rel === null) continue;
-      entries.push({
-        ...base(),
-        id: rel || ".",
-        path: rel,
-        status: mapXY(xy[0], xy[1]),
-        staged: xy[0] !== ".",
-      });
+      pushChange(rel, xy);
     } else if (token.startsWith("2 ")) {
       const parts = token.split(" ");
       const xy = parts[1] || "..";
       const rel = local(parts.slice(9).join(" "));
       const origRaw = tokens[++i] ?? "";
-      if (rel === null) continue;
       const orig = local(origRaw);
-      const entry = {
-        ...base(),
-        id: rel || ".",
-        path: rel,
-        status: mapXY(xy[0], xy[1]),
-        staged: xy[0] !== ".",
-      };
-      if (orig !== null) {
-        entry.movedFrom = orig;
-        entry.movedTo = rel;
-      }
-      entries.push(entry);
+      pushChange(rel, xy, orig);
     }
   }
   return entries;
@@ -202,10 +218,13 @@ function parseLog(raw) {
       continue;
     }
     const sha = tokens[i];
-    const author = tokens[i + 1] || "未知作者";
-    const date = tokens[i + 2] || "";
-    const message = tokens[i + 3] || "";
-    i += 4;
+    const parentsToken = tokens[i + 1] || "";
+    const refsToken = tokens[i + 2] || "";
+    const author = tokens[i + 3] || "未知作者";
+    const email = tokens[i + 4] || "";
+    const date = tokens[i + 5] || "";
+    const message = tokens[i + 6] || "";
+    i += 7;
     const paths = [];
     while (i < tokens.length) {
       const token = tokens[i];
@@ -248,13 +267,7 @@ function parseLog(raw) {
         i += 2;
         if (paths.length < limits.maxLogPathsPerCommit) {
           const action =
-            code === "A"
-              ? "A"
-              : code === "D"
-                ? "D"
-                : code === "R"
-                  ? "R"
-                  : "M";
+            code === "A" ? "A" : code === "D" ? "D" : code === "R" ? "R" : "M";
           paths.push({
             path: slashes(file).replace(/^\/+/, ""),
             action,
@@ -266,7 +279,13 @@ function parseLog(raw) {
     }
     commits.push({
       revision: sha,
+      parents: parentsToken.split(" ").filter(Boolean),
+      refs: refsToken
+        .split(", ")
+        .map((ref) => ref.trim())
+        .filter(Boolean),
       author,
+      email: email.trim() || undefined,
       date,
       message: message.replace(/\s+$/, ""),
       paths,
@@ -316,7 +335,8 @@ const ES_IGNORE = {
 function escapeIgnore(name) {
   let out = "";
   for (const ch of name) out += ES_IGNORE[ch] || ch;
-  if (out.endsWith(" ")) out = out.replace(/ +$/, (m) => "\\ ".repeat(m.length));
+  if (out.endsWith(" "))
+    out = out.replace(/ +$/, (m) => "\\ ".repeat(m.length));
   return out;
 }
 
@@ -440,9 +460,7 @@ class GitService {
     this.backup = new BackupStore(backupDirectory);
   }
   async version(executable = this.executable) {
-    const output = decodeOutput(
-      await runGit(executable, ["--version"]),
-    ).trim();
+    const output = decodeOutput(await runGit(executable, ["--version"])).trim();
     const match = /git version (\d+)\.(\d+)/i.exec(output);
     if (
       !match ||
@@ -467,8 +485,7 @@ class GitService {
     if (!top) throw new VcsError("请选择 Git 仓库目录", "VALIDATION");
     const selected = await fs.realpath(directory);
     const wcRoot = await fs.realpath(top);
-    const url =
-      (await probe(["config", "--get", "remote.origin.url"])) || "";
+    const url = (await probe(["config", "--get", "remote.origin.url"])) || "";
     let state = {
       head: "",
       branch: "",
@@ -518,10 +535,11 @@ class GitService {
       relative.includes("\0") ||
       relative.includes("\n") ||
       relative.includes("\r") ||
-      relative.split(/[\\/]/).some(
-        (segment) =>
-          segment === ".." || segment.toLowerCase() === ".git",
-      ) ||
+      relative
+        .split(/[\\/]/)
+        .some(
+          (segment) => segment === ".." || segment.toLowerCase() === ".git",
+        ) ||
       path.isAbsolute(relative) ||
       /^[a-zA-Z]:/.test(relative)
     )
@@ -598,13 +616,7 @@ class GitService {
 
     const status = async (showIgnored = false) => {
       const prefix = await getPrefix();
-      const args = [
-        "status",
-        "--porcelain=v2",
-        "-z",
-        "--branch",
-        "-uall",
-      ];
+      const args = ["status", "--porcelain=v2", "-z", "--branch", "-uall"];
       if (showIgnored) args.push("--ignored");
       const entries = parseStatus(await cli(args), prefix);
       const budget = statusEntryBudget();
@@ -617,8 +629,7 @@ class GitService {
       await Promise.all(
         Array.from({ length: Math.min(entries.length, 8) }, async () => {
           while (cursor < entries.length) {
-            if (signal?.aborted)
-              throw new VcsError("操作已取消", "CANCELLED");
+            if (signal?.aborted) throw new VcsError("操作已取消", "CANCELLED");
             const entry = entries[cursor++];
             const full = path.resolve(root, entry.path);
             if (!isInside(root, full))
@@ -640,13 +651,34 @@ class GitService {
       return entries;
     };
 
-    const guarded = async (list) =>
-      Promise.all(
+    // A path may appear twice (index side and worktree side) after status is
+    // split for partially staged files. Keep one entry per path, preferring
+    // the staged entry.
+    const dedupeEntries = (entries) => {
+      const byPath = new Map();
+      for (const entry of entries) {
+        const existing = byPath.get(entry.path);
+        if (!existing) byPath.set(entry.path, entry);
+        else if (!existing.staged && entry.staged)
+          byPath.set(entry.path, entry);
+      }
+      return [...byPath.values()];
+    };
+
+    const guarded = async (list) => {
+      const rows = await Promise.all(
         list.map(async (rel) => {
           const full = await this.guard(root, rel);
           return { full, rel: relativeArg(root, full) };
         }),
       );
+      const seen = new Set();
+      return rows.filter((item) => {
+        if (seen.has(item.rel)) return false;
+        seen.add(item.rel);
+        return true;
+      });
+    };
 
     const inHead = async (rel) => {
       const repoPath = await toRepoPath(rel);
@@ -698,6 +730,7 @@ class GitService {
             "VALIDATION",
           );
         chosen.sort((a, b) => a.path.localeCompare(b.path));
+        chosen = dedupeEntries(chosen);
         if (!chosen.length) {
           if (allowEmpty)
             return {
@@ -733,7 +766,12 @@ class GitService {
       chosen = chosen.filter(
         (entry) => !["unversioned", "ignored"].includes(entry.status),
       );
+      // Discarding changes only affects entries with a working-tree change;
+      // staged-only entries are preserved.
+      if (operation === "revert")
+        chosen = chosen.filter((entry) => entry.staged === false);
       chosen.sort((a, b) => a.path.localeCompare(b.path));
+      chosen = dedupeEntries(chosen);
       if (!chosen.length) {
         if (allowEmpty)
           return {
@@ -763,7 +801,7 @@ class GitService {
         return raw.slice(prefix.length);
       };
       const files = [];
-      for (let i = 0; i < tokens.length; ) {
+      for (let i = 0; i < tokens.length;) {
         const code = tokens[i++];
         if (!code) continue;
         const kind = code[0];
@@ -801,6 +839,34 @@ class GitService {
           ? { path: file.path, status: "C", conflict: true }
           : { path: file.path, status: file.status, conflict: false },
       );
+    };
+
+    const gitDirPath = async () =>
+      (await text(["rev-parse", "--absolute-git-dir"])).trim();
+
+    const conflictPaths = async () =>
+      (await status())
+        .filter((entry) => entry.status === "conflicted")
+        .map((entry) => entry.path);
+
+    const listRemotes = async () => {
+      const names = (await text(["remote"]))
+        .split(/\r?\n/)
+        .map((name) => name.trim())
+        .filter(Boolean);
+      const remotes = [];
+      for (const name of names) {
+        const fetchUrl = (await text(["remote", "get-url", name])).trim();
+        let pushUrl = "";
+        try {
+          pushUrl = (await text(["remote", "get-url", "--push", name])).trim();
+        } catch (error) {
+          if (FATAL.has(error.code)) throw error;
+          pushUrl = fetchUrl;
+        }
+        remotes.push({ name, fetchUrl, pushUrl: pushUrl || fetchUrl });
+      }
+      return remotes;
     };
 
     switch (method) {
@@ -884,10 +950,28 @@ class GitService {
         if (!current.paths.length)
           throw new VcsError("没有可提交的变更", "VALIDATION");
         if (current.fingerprint !== p.fingerprint)
-          throw new VcsError(
-            "文件状态已变化，请重新预览提交范围",
-            "STALE",
+          throw new VcsError("文件状态已变化，请重新预览提交范围", "STALE");
+        const commitGitDir = await gitDirPath();
+        const [mergeHead, cherryHead, revertHead] = await Promise.all([
+          readIfExists(path.join(commitGitDir, "MERGE_HEAD")),
+          readIfExists(path.join(commitGitDir, "CHERRY_PICK_HEAD")),
+          readIfExists(path.join(commitGitDir, "REVERT_HEAD")),
+        ]);
+        // While a merge, cherry-pick or revert is in progress git refuses a
+        // partial commit, and staging an unresolved path would silently mark
+        // it as resolved.
+        const inProgress =
+          mergeHead !== null || cherryHead !== null || revertHead !== null;
+        if (inProgress) {
+          const unresolved = (await status()).filter(
+            (entry) => entry.status === "conflicted",
           );
+          if (unresolved.length)
+            throw new VcsError(
+              `还有 ${unresolved.length} 个冲突文件未解决，请先解决冲突再提交`,
+              "VALIDATION",
+            );
+        }
         const temp = await fs.mkdtemp(path.join(os.tmpdir(), "revx-commit-"));
         try {
           const messageFile = path.join(temp, "message");
@@ -898,8 +982,9 @@ class GitService {
           // Rename sources (movedFrom) are only passed to the commit pathspec:
           // they no longer exist in the index or worktree, so git add would reject them.
           const addPaths = current.entries.map((entry) => entry.path);
-          for (const chunk of splitChunks(addPaths))
-            await cli(["add", "-A", "--", ...chunk]);
+          if (!inProgress)
+            for (const chunk of splitChunks(addPaths))
+              await cli(["add", "-A", "--", ...chunk]);
           const total = current.paths.reduce(
             (sum, item) => sum + item.length + 1,
             0,
@@ -912,7 +997,11 @@ class GitService {
             ...pathArgs,
           ];
           try {
-            if (total > PATH_ARG_LIMIT) {
+            if (inProgress) {
+              output = decodeOutput(
+                await cli(commitArgs([]), { env: { GIT_EDITOR: "true" } }),
+              );
+            } else if (total > PATH_ARG_LIMIT) {
               const listFile = path.join(temp, "paths");
               await fs.writeFile(listFile, current.paths.join("\0") + "\0", {
                 encoding: "utf8",
@@ -946,7 +1035,11 @@ class GitService {
               );
             }
           } catch (error) {
-            if (/nothing to commit|no changes added to commit/i.test(error.message))
+            if (
+              /nothing to commit|no changes added to commit/i.test(
+                error.message,
+              )
+            )
               throw new VcsError("没有可提交的变更", "VALIDATION");
             throw error;
           }
@@ -959,26 +1052,19 @@ class GitService {
       case "revert": {
         const current = await plan("revert");
         if (current.fingerprint !== p.fingerprint)
-          throw new VcsError(
-            "文件状态已变化，请重新预览还原范围",
-            "STALE",
-          );
+          throw new VcsError("文件状态已变化，请重新预览还原范围", "STALE");
         const backup = await this.backup.create(
           root,
           current.paths.map((rel) => path.resolve(root, rel)),
           "还原前备份",
         );
-        const reset = [];
-        const checkout = [];
-        for (const entry of current.entries)
-          (await inHead(entry.path) ? checkout : reset).push(entry.path);
-        for (const chunk of splitChunks(reset))
-          await cli(["reset", "-q", "HEAD", "--", ...chunk]);
-        for (const chunk of splitChunks(checkout))
-          await cli(["checkout", "HEAD", "--", ...chunk]);
+        // Like VS Code's "Discard Changes": restore only the working tree
+        // from the index, leaving staged content untouched.
+        for (const chunk of splitChunks(current.paths))
+          await cli(["restore", "--worktree", "--", ...chunk]);
         return {
           backupId: backup.id,
-          output: "已还原。新增文件和未跟踪文件不会被删除。",
+          output: "已放弃工作区更改，已暂存内容保留。未跟踪文件不会被删除。",
         };
       }
       case "update": {
@@ -1017,11 +1103,19 @@ class GitService {
         let output = "";
         try {
           output = await text(
-            ["pull", p.mode === "merge" ? "--no-rebase" : "--ff-only"],
+            [
+              "pull",
+              p.mode === "merge"
+                ? "--no-rebase"
+                : p.mode === "rebase"
+                  ? "--rebase"
+                  : "--ff-only",
+            ],
             { credentials: p.credentials },
           );
         } catch (error) {
-          if (p.mode === "merge" && error.code === "CONFLICT")
+          // Merge and rebase pulls stop at conflicts so the UI can resolve them.
+          if (p.mode !== "ff" && error.code === "CONFLICT")
             output = error.message;
           else throw error;
         }
@@ -1037,24 +1131,34 @@ class GitService {
           if (existing) {
             existing.conflict = true;
             existing.status = "C";
-          } else
-            files.push({ path: entry.path, status: "C", conflict: true });
+          } else files.push({ path: entry.path, status: "C", conflict: true });
         }
         return { output, files, mode: p.mode, head };
       }
       case "fetch":
         return {
-          output: await text(["fetch", "--prune", "--tags"], {
-            credentials: p.credentials,
-          }),
+          output: await text(
+            [
+              "fetch",
+              ...(p.prune === false ? [] : ["--prune"]),
+              "--tags",
+              ...(p.remote ? [p.remote] : []),
+            ],
+            { credentials: p.credentials },
+          ),
         };
       case "push": {
         const state = await branchState();
         if (state.detached || !state.branch)
           throw new VcsError("当前不在任何分支上，无法推送", "VALIDATION");
-        const args = p.setUpstream
-          ? ["push", "--set-upstream", "origin", state.branch]
-          : ["push"];
+        const args = ["push"];
+        // Never use a bare --force: force-with-lease refuses to overwrite
+        // remote work this checkout has not seen.
+        if (p.force) args.push("--force-with-lease");
+        if (p.tags) args.push("--follow-tags");
+        if (p.setUpstream)
+          args.push("--set-upstream", p.remote || "origin", state.branch);
+        else if (p.remote) args.push(p.remote);
         const output = await text(args, { credentials: p.credentials });
         const after = await branchState();
         return {
@@ -1098,18 +1202,58 @@ class GitService {
           }
           remotes.push({ name, url });
         }
+        const remoteRaw = await text([
+          "for-each-ref",
+          "--format=%(refname:short)%00%(objectname)",
+          "refs/remotes",
+        ]);
+        const remoteBranches = remoteRaw
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((line) => {
+            const [name, sha] = line.split("\0");
+            return { name, sha };
+          })
+          .filter((entry) => !/(^|\/)HEAD$/.test(entry.name));
         return {
           current: state.detached ? "" : state.branch,
           detached: state.detached,
           branches,
           remotes,
+          remoteBranches,
         };
       }
       case "switchBranch": {
-        const args = p.create
-          ? ["switch", "-c", p.name, ...(p.from ? [p.from] : [])]
-          : ["switch", p.name];
-        return { output: await text(args), branch: p.name };
+        if (p.create)
+          return {
+            output: await text([
+              "switch",
+              "-c",
+              p.name,
+              ...(p.from ? [p.from] : []),
+            ]),
+            branch: p.name,
+          };
+        // 远端分支：检出为同名本地分支并跟踪该远端分支。
+        const refExists = (ref) =>
+          text(["show-ref", "--verify", "--quiet", ref]).then(
+            () => true,
+            () => false,
+          );
+        if (
+          p.name.includes("/") &&
+          (await refExists(`refs/remotes/${p.name}`)) &&
+          !(await refExists(`refs/heads/${p.name}`))
+        ) {
+          const short = p.name.slice(p.name.indexOf("/") + 1);
+          if (await refExists(`refs/heads/${short}`))
+            return { output: await text(["switch", short]), branch: short };
+          return {
+            output: await text(["switch", "-c", short, "--track", p.name]),
+            branch: short,
+          };
+        }
+        return { output: await text(["switch", p.name]), branch: p.name };
       }
       case "deleteBranch": {
         const state = await branchState();
@@ -1119,12 +1263,36 @@ class GitService {
           output: await text(["branch", p.force ? "-D" : "-d", p.name]),
         };
       }
+      case "mergePreview": {
+        // 预览只统计将要带入的更改：合并看来源分支相对合并基点的改动，
+        // 变基看当前分支相对合并基点的改动。两者都是只读查询。
+        const range =
+          p.mode === "rebase" ? `${p.name}...HEAD` : `HEAD...${p.name}`;
+        const files = await diffFiles(range, ["."], new Set());
+        return { files, count: files.length, mode: p.mode, range };
+      }
+      case "avatars": {
+        // 作者头像按托管平台解析；取不到时返回 null，前端回落成首字母圆圈。
+        const origin = await originUrl();
+        const url = origin || (await listRemotes())[0]?.fetchUrl || "";
+        return {
+          avatars: await resolveAvatars({
+            remoteUrl: url,
+            emails: p.emails,
+            signal,
+          }),
+        };
+      }
       case "merge": {
         const before = await revParseHead();
         let output = "";
         let conflicted = false;
+        const mergeArgs = ["merge", "--no-edit"];
+        if (p.noFf) mergeArgs.push("--no-ff");
+        if (p.squash) mergeArgs.push("--squash");
+        mergeArgs.push(p.name);
         try {
-          output = await text(["merge", "--no-edit", p.name], {
+          output = await text(mergeArgs, {
             credentials: p.credentials,
           });
         } catch (error) {
@@ -1145,6 +1313,9 @@ class GitService {
           for (const rel of conflicts)
             if (!files.some((file) => file.path === rel))
               files.push({ path: rel, status: "C", conflict: true });
+        } else if (p.squash) {
+          // Squash leaves the result staged instead of creating a commit.
+          files = await diffFiles("HEAD", ["."], new Set());
         } else {
           if (before) {
             const head = await revParseHead();
@@ -1152,7 +1323,155 @@ class GitService {
               files = await diffFiles(`${before}..HEAD`, ["."], new Set());
           }
         }
-        return { output, files, conflicts };
+        return {
+          output,
+          files,
+          conflicts,
+          ...(p.squash ? { staged: true } : {}),
+        };
+      }
+      case "mergeAbort": {
+        const gitDir = (await text(["rev-parse", "--absolute-git-dir"])).trim();
+        if (!(await readIfExists(path.join(gitDir, "MERGE_HEAD"))))
+          throw new VcsError("当前没有进行中的合并", "VALIDATION");
+        return { output: await text(["merge", "--abort"]) };
+      }
+      case "inProgress": {
+        const gitDir = await gitDirPath();
+        const isDirectory = (name) =>
+          fs
+            .stat(path.join(gitDir, name))
+            .then((stat) => stat.isDirectory())
+            .catch(() => false);
+        const read = (name) => readIfExists(path.join(gitDir, name));
+        const mergeHead = await read("MERGE_HEAD");
+        const merge = mergeHead ? { head: mergeHead.trim() } : null;
+        const cherryHead = await read("CHERRY_PICK_HEAD");
+        const revertHead = await read("REVERT_HEAD");
+        const sequencer = await isDirectory("sequencer");
+        let cherryPick = null;
+        let revert = null;
+        if (revertHead) revert = { head: revertHead.trim() };
+        else if (cherryHead) cherryPick = { head: cherryHead.trim() };
+        else if (sequencer) {
+          // A multi-commit sequence can pause between commits with only the
+          // sequencer directory left behind.
+          const seqHead = (await read("sequencer/head"))?.trim() || "";
+          cherryPick = { head: seqHead };
+        }
+        const kind = (await isDirectory("rebase-merge"))
+          ? "merge"
+          : (await isDirectory("rebase-apply"))
+            ? "apply"
+            : "";
+        if (!kind) return { rebase: null, merge, cherryPick, revert };
+        const headName = (await read(`rebase-${kind}/head-name`))?.trim();
+        const onto =
+          (await read(`rebase-${kind}/onto`))?.trim() ||
+          (await read(`rebase-${kind}/original-commit`))?.trim() ||
+          null;
+        return {
+          rebase: {
+            kind,
+            branch: headName ? headName.replace(/^refs\/heads\//, "") : null,
+            onto,
+          },
+          merge,
+          cherryPick,
+          revert,
+        };
+      }
+      case "rebase": {
+        const state = await branchState();
+        if (state.detached || !state.branch)
+          throw new VcsError("当前不在任何分支上，无法变基", "VALIDATION");
+        const changes = await status();
+        if (
+          changes.some(
+            (entry) => !["unversioned", "ignored"].includes(entry.status),
+          )
+        )
+          throw new VcsError(
+            "本地有未提交的修改，请先提交、储藏或放弃修改后再变基。",
+            "DIRTY",
+          );
+        const before = await revParseHead();
+        let output = "";
+        let conflicted = false;
+        try {
+          output = await text(["rebase", p.name], {
+            credentials: p.credentials,
+          });
+        } catch (error) {
+          if (error.code === "CONFLICT") {
+            conflicted = true;
+            output = error.message;
+          } else throw error;
+        }
+        const conflicts = conflicted
+          ? (await status())
+              .filter((entry) => entry.status === "conflicted")
+              .map((entry) => entry.path)
+          : [];
+        const head = (await revParseHead()) || before;
+        let files = [];
+        if (head && before && head !== before)
+          files = await diffFiles(`${before}..HEAD`, ["."], new Set(conflicts));
+        for (const rel of conflicts)
+          if (!files.some((file) => file.path === rel))
+            files.push({ path: rel, status: "C", conflict: true });
+        return { output, files, conflicts, head, branch: state.branch };
+      }
+      case "rebaseControl": {
+        let output = "";
+        let conflicted = false;
+        try {
+          output = await text(["rebase", `--${p.action}`], {
+            // Continuing must not open an editor for the replayed message.
+            ...(p.action === "continue" ? { env: { GIT_EDITOR: "true" } } : {}),
+          });
+        } catch (error) {
+          if (error.code === "CONFLICT") {
+            conflicted = true;
+            output = error.message;
+          } else throw error;
+        }
+        const conflicts = conflicted
+          ? (await status())
+              .filter((entry) => entry.status === "conflicted")
+              .map((entry) => entry.path)
+          : [];
+        const gitDir = (await text(["rev-parse", "--absolute-git-dir"])).trim();
+        const active =
+          (await fs
+            .stat(path.join(gitDir, "rebase-merge"))
+            .then(() => true)
+            .catch(() => false)) ||
+          (await fs
+            .stat(path.join(gitDir, "rebase-apply"))
+            .then(() => true)
+            .catch(() => false));
+        return { output, conflicts, active };
+      }
+      case "unstage": {
+        const entries = await status();
+        const chosen = dedupeEntries(
+          entries.filter(
+            (entry) => entry.staged === true && selectedBy(entry.path),
+          ),
+        );
+        if (!chosen.length)
+          throw new VcsError("所选路径没有已暂存的更改", "VALIDATION");
+        const list = await guarded(chosen.map((entry) => entry.path));
+        const outputs = [];
+        for (const chunk of splitChunks(list.map((item) => item.rel)))
+          outputs.push(
+            decodeOutput(await cli(["restore", "--staged", "--", ...chunk])),
+          );
+        return {
+          output: outputs.join(""),
+          paths: chosen.map((entry) => entry.path),
+        };
       }
       case "stash": {
         const changes = await status();
@@ -1161,7 +1480,8 @@ class GitService {
         const args = [
           "stash",
           "push",
-          "--include-untracked",
+          ...(p.includeUntracked === false ? [] : ["--include-untracked"]),
+          ...(p.keepIndex ? ["--keep-index"] : []),
           ...(p.message ? ["-m", p.message] : []),
         ];
         const output = await text(args);
@@ -1170,11 +1490,7 @@ class GitService {
         return { output };
       }
       case "stashList": {
-        const raw = await text([
-          "stash",
-          "list",
-          "--format=%H%x00%aI%x00%gs",
-        ]);
+        const raw = await text(["stash", "list", "--format=%H%x00%aI%x00%gs"]);
         return raw
           .split(/\r?\n/)
           .filter(Boolean)
@@ -1187,6 +1503,16 @@ class GitService {
               sha,
             };
           });
+      }
+      case "stashApply": {
+        let output = "";
+        try {
+          output = await text(["stash", "apply", `stash@{${p.index}}`]);
+        } catch (error) {
+          if (error.code === "CONFLICT") output = error.message;
+          else throw error;
+        }
+        return { output };
       }
       case "stashPop": {
         let output = "";
@@ -1216,9 +1542,7 @@ class GitService {
         const chunks = splitChunks(list.map((item) => item.rel));
         const outputs = [];
         for (const chunk of chunks)
-          outputs.push(
-            decodeOutput(await cli(["add", "-A", "--", ...chunk])),
-          );
+          outputs.push(decodeOutput(await cli(["add", "-A", "--", ...chunk])));
         return { output: outputs.join("") };
       }
       case "delete": {
@@ -1235,9 +1559,7 @@ class GitService {
               );
         const outputs = [];
         for (const chunk of splitChunks(list.map((item) => item.rel)))
-          outputs.push(
-            decodeOutput(await cli(["rm", "-f", "--", ...chunk])),
-          );
+          outputs.push(decodeOutput(await cli(["rm", "-f", "--", ...chunk])));
         return { backupId: backup?.id, output: outputs.join("") };
       }
       case "untrackAndIgnore":
@@ -1266,8 +1588,7 @@ class GitService {
           for (const item of chosen) {
             const dirname = path.posix.dirname(item.rel);
             const directory = dirname === "." ? "" : dirname;
-            if (!byDirectory.has(directory))
-              byDirectory.set(directory, []);
+            if (!byDirectory.has(directory)) byDirectory.set(directory, []);
             byDirectory
               .get(directory)
               .push(escapeIgnore(path.posix.basename(item.rel)));
@@ -1406,10 +1727,7 @@ class GitService {
           throw new VcsError("忽略规则只能设置在目录上", "VALIDATION");
         const current = await readIgnoreRules(root, target);
         if (current.fingerprint !== p.fingerprint)
-          throw new VcsError(
-            "规则已被其他操作修改，请重新加载后编辑",
-            "STALE",
-          );
+          throw new VcsError("规则已被其他操作修改，请重新加载后编辑", "STALE");
         const file = path.join(target, ".gitignore");
         const normalized = p.value.replace(/\r\n?/g, "\n");
         if (!normalized.trim()) await fs.rm(file, { force: true });
@@ -1429,9 +1747,7 @@ class GitService {
         let directory = false;
         try {
           if (p.oldRevision !== undefined && p.newRevision !== undefined) {
-            const repoPath = parseRepositoryPath(
-              p.repositoryPath ?? p.path,
-            );
+            const repoPath = parseRepositoryPath(p.repositoryPath ?? p.path);
             const cat = async (revision) => {
               try {
                 return await cli(["show", `${revision}:${repoPath}`], {
@@ -1440,7 +1756,11 @@ class GitService {
               } catch (error) {
                 if (error.code === "LIMIT" || error.code === "CANCELLED")
                   throw error;
-                if (/does not exist in|exists on disk, but not in/i.test(error.message))
+                if (
+                  /does not exist in|exists on disk, but not in/i.test(
+                    error.message,
+                  )
+                )
                   return empty();
                 throw error;
               }
@@ -1450,6 +1770,7 @@ class GitService {
               cat(p.newRevision),
             ]);
           } else {
+            const mode = p.mode || "head";
             const full = await this.guard(root, p.path);
             const stat = await fs.stat(full).catch((error) => {
               if (error.code === "ENOENT" || error.code === "ENOTDIR")
@@ -1458,27 +1779,37 @@ class GitService {
             });
             directory = !!stat?.isDirectory();
             if (!directory) {
-              if ((stat?.size || 0) > max)
-                return {
-                  path: p.path,
-                  large: true,
-                  size: stat.size,
-                  before: "",
-                  after: "",
-                };
-              if (stat) after = await fs.readFile(full);
               const repoPath = `${prefix}${slashes(p.path)}`;
-              try {
-                before = await cli(["show", `HEAD:${repoPath}`], {
-                  maxBytes: max,
-                });
-              } catch (error) {
-                if (error.code === "LIMIT" || error.code === "CANCELLED")
-                  throw error;
-                if (error.code === "ENGINE") throw error;
-                // Missing from HEAD (untracked, newly added, or no commits yet).
-                before = empty();
+              const show = async (spec) => {
+                try {
+                  return await cli(["show", spec], { maxBytes: max });
+                } catch (error) {
+                  if (
+                    error.code === "LIMIT" ||
+                    error.code === "CANCELLED" ||
+                    error.code === "ENGINE"
+                  )
+                    throw error;
+                  // Missing from HEAD or the index (untracked, newly added,
+                  // or no commits yet) is treated as empty content.
+                  return empty();
+                }
+              };
+              if (mode === "staged") {
+                after = await show(`:${repoPath}`);
+              } else {
+                if ((stat?.size || 0) > max)
+                  return {
+                    path: p.path,
+                    large: true,
+                    size: stat.size,
+                    before: "",
+                    after: "",
+                  };
+                if (stat) after = await fs.readFile(full);
               }
+              if (mode === "working") before = await show(`:${repoPath}`);
+              else before = await show(`HEAD:${repoPath}`);
             }
           }
         } catch (error) {
@@ -1511,31 +1842,29 @@ class GitService {
       }
       case "log": {
         if (p.path) await this.guard(root, p.path);
-        const format = "%H%x00%an%x00%aI%x00%B%x00";
-        return parseLog(
-          (
-            await cli([
-              "log",
-              `--max-count=${p.limit}`,
-              `--skip=${p.start || 0}`,
-              "--date=iso-strict",
-              "--name-status",
-              "-M",
-              "-z",
-              `--format=${format}`,
-              "--",
-              p.path || ".",
-            ])
-          ).toString("utf8"),
-        );
+        const format = "%H%x00%P%x00%D%x00%an%x00%ae%x00%aI%x00%B%x00";
+        const args = [
+          "log",
+          `--max-count=${p.limit}`,
+          `--skip=${p.start || 0}`,
+          "--date=iso-strict",
+          "--name-status",
+          "-M",
+          "-z",
+          `--format=${format}`,
+        ];
+        if (p.all) args.push("--all");
+        if (p.search) args.push("-i", `--grep=${p.search}`);
+        if (p.author) args.push(`--author=${p.author}`);
+        args.push("--", p.path || ".");
+        return parseLog((await cli(args)).toString("utf8"));
       }
       case "conflict": {
         const entries = await status();
         const entry = entries.find(
           (item) => item.path === p.path && item.status === "conflicted",
         );
-        if (!entry)
-          throw new VcsError("此路径没有未解决的冲突", "VALIDATION");
+        if (!entry) throw new VcsError("此路径没有未解决的冲突", "VALIDATION");
         const full = await this.guard(root, p.path);
         const repoPath = await toRepoPath(entry.path);
         const stage = async (stageNumber) => {
@@ -1600,27 +1929,18 @@ class GitService {
         if (p.accept === "working") {
           if (p.content !== undefined) {
             if (p.kind !== "text")
-              throw new VcsError(
-                "只有文本冲突可以写入合并结果",
-                "VALIDATION",
-              );
+              throw new VcsError("只有文本冲突可以写入合并结果", "VALIDATION");
             if (/^(<{7}|={7}|>{7}|\|{7})/m.test(p.content))
               throw new VcsError("合并结果仍包含冲突标记", "VALIDATION");
             const decoded = decode(current);
             if (decoded.binary)
-              throw new VcsError(
-                "二进制冲突不能作为文本保存",
-                "VALIDATION",
-              );
+              throw new VcsError("二进制冲突不能作为文本保存", "VALIDATION");
             let next = iconv.encode(p.content, decoded.encoding);
             if (
               decoded.bom &&
               !next.subarray(0, 3).equals(Buffer.from([239, 187, 191]))
             )
-              next = Buffer.concat([
-                Buffer.from([239, 187, 191]),
-                next,
-              ]);
+              next = Buffer.concat([Buffer.from([239, 187, 191]), next]);
             await fs.writeFile(full, next);
           }
         } else if (p.accept === "mine-full") {
@@ -1655,9 +1975,7 @@ class GitService {
               ),
             )
           : all;
-        const visible = selected.filter(
-          (entry) => entry.status !== "ignored",
-        );
+        const visible = selected.filter((entry) => entry.status !== "ignored");
         let entries = visible;
         let source = "working";
         if (p.staged !== false) {
@@ -1666,8 +1984,7 @@ class GitService {
             // Keep unresolved conflicts alongside staged entries so the
             // assistant still sees them; otherwise describe only the index.
             entries = visible.filter(
-              (entry) =>
-                entry.staged === true || entry.status === "conflicted",
+              (entry) => entry.staged === true || entry.status === "conflicted",
             );
             source = "staged";
           }
@@ -1675,10 +1992,7 @@ class GitService {
         if (!entries.length)
           throw new VcsError("没有可分析的变更", "VALIDATION");
         const overview = entries
-          .map(
-            (entry) =>
-              `${AI_LETTERS[entry.status] || "?"} ${entry.path}`,
-          )
+          .map((entry) => `${AI_LETTERS[entry.status] || "?"} ${entry.path}`)
           .join("\n");
         const diffPaths = entries
           .filter((entry) => entry.status !== "unversioned")
@@ -1686,9 +2000,7 @@ class GitService {
         let diffText = "";
         if (diffPaths.length) {
           const baseArgs =
-            source === "staged"
-              ? ["diff", "--cached", "-U3"]
-              : ["diff", "-U3"];
+            source === "staged" ? ["diff", "--cached", "-U3"] : ["diff", "-U3"];
           // git diff has no --pathspec-from-file option (verified on Git 2.52),
           // so very long path lists are split into chunks and concatenated.
           const outputs = [];
@@ -1725,6 +2037,394 @@ class GitService {
           source,
           bytes: Buffer.byteLength(text, "utf8"),
         };
+      }
+      case "tags": {
+        const raw = await text([
+          "for-each-ref",
+          "--format=%(refname:short)%00%(*objectname)%00%(objectname)%00%(creatordate:iso-strict)%00%(contents:subject)%00%(objecttype)",
+          "refs/tags",
+        ]);
+        const tags = raw
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((line) => {
+            const [name, peeled, object, date, message, objecttype] =
+              line.split("\0");
+            const annotated = objecttype === "tag";
+            return {
+              name,
+              sha: annotated ? peeled || object : object,
+              message: annotated ? message || "" : "",
+              date: date || "",
+              annotated,
+            };
+          });
+        return { tags };
+      }
+      case "createTag": {
+        const args = ["tag"];
+        if (p.force) args.push("-f");
+        if (p.message) args.push("-a", "-m", p.message);
+        args.push(p.name, p.revision);
+        const output = await text(args);
+        let sha = "";
+        try {
+          sha = (await text(["rev-parse", `${p.name}^{commit}`])).trim();
+        } catch (error) {
+          if (FATAL.has(error.code)) throw error;
+          sha = (await text(["rev-parse", p.name])).trim();
+        }
+        return { name: p.name, sha, output };
+      }
+      case "deleteTag":
+        return {
+          name: p.name,
+          output: await text(["tag", "-d", p.name]),
+        };
+      case "checkoutRevision": {
+        const output = await text(["checkout", "--detach", p.revision]);
+        return { head: await revParseHead(), detached: true, output };
+      }
+      case "reset": {
+        const output = await text(["reset", `--${p.mode}`, p.revision]);
+        return { head: await revParseHead(), mode: p.mode, output };
+      }
+      case "cherryPick": {
+        const before = await revParseHead();
+        let output = "";
+        let conflicted = false;
+        try {
+          output = await text(["cherry-pick", p.revision]);
+        } catch (error) {
+          if (error.code === "CONFLICT") {
+            conflicted = true;
+            output = error.message;
+          } else throw error;
+        }
+        if (conflicted) return { conflicts: await conflictPaths(), output };
+        const head = (await revParseHead()) || before;
+        let files = [];
+        if (head && before && head !== before)
+          files = await diffFiles(`${before}..HEAD`, ["."], new Set());
+        return { head, output, files };
+      }
+      case "cherryPickControl": {
+        const gitDir = await gitDirPath();
+        const cherryHead = await readIfExists(
+          path.join(gitDir, "CHERRY_PICK_HEAD"),
+        );
+        const revertHead = await readIfExists(path.join(gitDir, "REVERT_HEAD"));
+        const sequencer = await fs
+          .stat(path.join(gitDir, "sequencer"))
+          .then((stat) => stat.isDirectory())
+          .catch(() => false);
+        const active =
+          cherryHead !== null || (sequencer && revertHead === null);
+        if (!active) throw new VcsError("当前没有进行中的拣选", "VALIDATION");
+        let output = "";
+        try {
+          output = await text(["cherry-pick", `--${p.action}`], {
+            // Continuing must not open an editor for the picked message.
+            ...(p.action === "continue" ? { env: { GIT_EDITOR: "true" } } : {}),
+          });
+        } catch (error) {
+          if (error.code === "CONFLICT") output = error.message;
+          else throw error;
+        }
+        // 冲突按当前内容解决后结果可能与 HEAD 完全一致，Git 会停在“空提交”
+        // 上拒绝继续；用户已经点了“继续”，这里按 Git 的建议补一个空提交收尾。
+        if (
+          p.action === "continue" &&
+          (await readIfExists(path.join(gitDir, "CHERRY_PICK_HEAD"))) !==
+            null &&
+          (await cli(["diff", "--cached", "--quiet", "HEAD"]).then(
+            () => true,
+            () => false,
+          ))
+        ) {
+          const finished = await text(
+            ["commit", "--allow-empty", "--no-edit"],
+            {
+              env: { GIT_EDITOR: "true" },
+            },
+          );
+          output = `${output}\n${finished}`.trim();
+        }
+        return { head: await revParseHead(), output };
+      }
+      case "revertControl": {
+        const revertGitDir = await gitDirPath();
+        const revertHead = await readIfExists(
+          path.join(revertGitDir, "REVERT_HEAD"),
+        );
+        const revertSequencer = await fs
+          .stat(path.join(revertGitDir, "sequencer"))
+          .then((stat) => stat.isDirectory())
+          .catch(() => false);
+        if (revertHead === null && !revertSequencer)
+          throw new VcsError("当前没有进行中的还原", "VALIDATION");
+        let output = "";
+        try {
+          output = await text(["revert", `--${p.action}`], {
+            ...(p.action === "continue" ? { env: { GIT_EDITOR: "true" } } : {}),
+          });
+        } catch (error) {
+          if (error.code === "CONFLICT") output = error.message;
+          else throw error;
+        }
+        // 同拣选：还原结果与 HEAD 一致时 Git 会拒绝继续，这里补空提交收尾。
+        if (
+          p.action === "continue" &&
+          (await readIfExists(path.join(revertGitDir, "REVERT_HEAD"))) !==
+            null &&
+          (await cli(["diff", "--cached", "--quiet", "HEAD"]).then(
+            () => true,
+            () => false,
+          ))
+        ) {
+          const finished = await text(
+            ["commit", "--allow-empty", "--no-edit"],
+            {
+              env: { GIT_EDITOR: "true" },
+            },
+          );
+          output = `${output}\n${finished}`.trim();
+        }
+        return { head: await revParseHead(), output };
+      }
+      case "revertCommit": {
+        const before = await revParseHead();
+        let output = "";
+        let conflicted = false;
+        try {
+          output = await text(["revert", "--no-edit", p.revision]);
+        } catch (error) {
+          if (error.code === "CONFLICT") {
+            conflicted = true;
+            output = error.message;
+          } else throw error;
+        }
+        if (conflicted) return { conflicts: await conflictPaths(), output };
+        const head = (await revParseHead()) || before;
+        let files = [];
+        if (head && before && head !== before)
+          files = await diffFiles(`${before}..HEAD`, ["."], new Set());
+        return { head, output, files };
+      }
+      case "amend": {
+        const outputs = [];
+        if (p.paths?.length) {
+          const list = await guarded(p.paths);
+          for (const chunk of splitChunks(list.map((item) => item.rel)))
+            outputs.push(decodeOutput(await cli(["add", "--", ...chunk])));
+        }
+        outputs.push(
+          decodeOutput(
+            await cli(["commit", "--amend", "-m", p.message], {
+              // Never let an amend fall through to an editor.
+              env: { GIT_EDITOR: "true" },
+            }),
+          ),
+        );
+        return {
+          head: await revParseHead(),
+          output: outputs.join(""),
+          message: p.message,
+        };
+      }
+      case "renameBranch":
+        return {
+          name: p.newName,
+          output: await text(["branch", "-m", p.name, p.newName]),
+        };
+      case "setUpstream": {
+        const output = await text(
+          p.upstream === null
+            ? ["branch", "--unset-upstream"]
+            : ["branch", `--set-upstream-to=${p.upstream}`],
+        );
+        return { upstream: p.upstream, output };
+      }
+      case "remotes":
+        return { remotes: await listRemotes() };
+      case "addRemote": {
+        const output = await text(["remote", "add", p.name, p.url]);
+        return { remotes: await listRemotes(), output };
+      }
+      case "removeRemote": {
+        const output = await text(["remote", "remove", p.name]);
+        return { remotes: await listRemotes(), output };
+      }
+      case "setRemoteUrl": {
+        const output = await text(["remote", "set-url", p.name, p.url]);
+        return { remotes: await listRemotes(), output };
+      }
+      case "compare": {
+        const raw = await parseNameStatus([
+          "diff",
+          "--name-status",
+          "-M",
+          "-z",
+          p.from,
+          p.to,
+        ]);
+        return {
+          files: raw.map((file) => ({
+            path: file.path,
+            action: file.status,
+            ...(file.from !== undefined ? { oldPath: file.from } : {}),
+          })),
+        };
+      }
+      case "blame": {
+        await this.guard(root, p.path);
+        const args = ["blame", "--line-porcelain"];
+        if (p.revision) args.push(p.revision);
+        args.push("--", p.path);
+        const raw = (await text(args)).replace(/\r\n/g, "\n");
+        const lines = [];
+        let current = null;
+        for (const line of raw.split("\n")) {
+          const header = /^(\^?[0-9a-fA-F]{40})\s+\d+\s+(\d+)/.exec(line);
+          if (header) {
+            current = {
+              sha: header[1].replace(/^\^/, ""),
+              number: Number(header[2]),
+              author: "",
+              date: "",
+              message: "",
+              text: "",
+            };
+            continue;
+          }
+          if (!current) continue;
+          if (line.startsWith("\t")) {
+            const uncommitted = /^0+$/.test(current.sha);
+            lines.push({
+              number: current.number,
+              sha: current.sha,
+              author: current.author,
+              date: current.date,
+              message: current.message,
+              text: line.slice(1),
+              ...(uncommitted ? { uncommitted: true } : {}),
+            });
+            current = null;
+          } else if (line.startsWith("author ")) {
+            current.author = line.slice(7);
+          } else if (line.startsWith("author-time ")) {
+            const seconds = Number(line.slice(12).trim());
+            if (Number.isFinite(seconds))
+              current.date = new Date(seconds * 1000).toISOString();
+          } else if (line.startsWith("summary ")) {
+            current.message = line.slice(8);
+          }
+        }
+        return {
+          path: p.path,
+          ...(p.revision ? { revision: p.revision } : {}),
+          lines,
+        };
+      }
+      case "reflog": {
+        const raw = await text([
+          "reflog",
+          "show",
+          `--max-count=${p.limit}`,
+          "--format=%H%x00%gD%x00%gs%x00%aI",
+        ]);
+        const entries = raw
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((line) => {
+            const [sha, selector, gs = "", date = ""] = line.split("\0");
+            const sep = gs.indexOf(": ");
+            return {
+              sha,
+              selector,
+              action: sep >= 0 ? gs.slice(0, sep) : gs,
+              message: sep >= 0 ? gs.slice(sep + 2) : "",
+              date,
+            };
+          });
+        return { entries };
+      }
+      case "applyPatch": {
+        const attempts =
+          p.mode === "stage"
+            ? [
+                ["apply", "--cached", "--recount", "-"],
+                ["apply", "--cached", "--3way", "--recount", "-"],
+              ]
+            : p.mode === "unstage"
+              ? [["apply", "--cached", "--reverse", "--recount", "-"]]
+              : [["apply", "--reverse", "--recount", "-"]];
+        let failure = null;
+        for (const args of attempts) {
+          try {
+            const output = decodeOutput(await cli(args, { input: p.patch }));
+            return { output, applied: true };
+          } catch (error) {
+            if (FATAL.has(error.code)) throw error;
+            failure = error;
+          }
+        }
+        throw new VcsError(
+          `无法应用补丁：${failure?.message || "补丁内容无效"}`,
+          "VALIDATION",
+        );
+      }
+      case "clean": {
+        const preview = await text([
+          "clean",
+          "-n",
+          ...(p.directories ? ["-d"] : []),
+        ]);
+        const removed = preview
+          .split(/\r?\n/)
+          .map((line) => /^Would remove (.+)$/.exec(line.trimEnd())?.[1])
+          .filter(Boolean)
+          .map((item) => item.replace(/\/$/, ""));
+        // Never pass -x: ignored files are left untouched.
+        const output = await text(["clean", p.directories ? "-fd" : "-f"]);
+        return { removed, output };
+      }
+      case "submodules": {
+        const raw = await text(["submodule", "status"]);
+        const submodules = raw
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((line) => {
+            const match =
+              /^([-+U ])([0-9a-f]{40})\s+(\S+)(?:\s+\((.*)\))?/.exec(line);
+            if (!match) return null;
+            const code = match[1];
+            const status =
+              code === "-"
+                ? "uninitialized"
+                : code === "+" || code === "U"
+                  ? "modified"
+                  : "initialized";
+            return {
+              path: match[3],
+              sha: match[2],
+              status,
+              describe: match[4] || "",
+            };
+          })
+          .filter(Boolean);
+        return { submodules };
+      }
+      case "submoduleUpdate": {
+        const args = ["submodule", "update", "--init", "--recursive"];
+        if (p.path) args.push("--", p.path);
+        const output = await text(args, { credentials: p.credentials });
+        const updated = [];
+        for (const line of output.split(/\r?\n/)) {
+          const match = /^Submodule path '([^']+)'/.exec(line);
+          if (match && !updated.includes(match[1])) updated.push(match[1]);
+        }
+        return { updated, output };
       }
       case "backups":
         return this.backup.list(root);

@@ -65,43 +65,65 @@ try {
       .locator(".empty-state-art")
       .evaluate((image) => image.complete && image.naturalWidth === 44),
   ).toBe(true);
-  await expect(page.locator(".change-panel")).toHaveCSS("width", "370px");
-  await page.getByRole("separator", { name: "调整文件面板宽度" }).dblclick();
-  await expect(page.locator(".change-panel")).toHaveCSS("width", "330px");
-  const separator = page.getByRole("separator", { name: "调整文件面板宽度" });
+  await expect(page.locator("#workspace-sidebar")).toHaveCSS("width", "370px");
+  await page.getByRole("separator", { name: "调整侧栏宽度" }).dblclick();
+  await expect(page.locator("#workspace-sidebar")).toHaveCSS("width", "330px");
+  const separator = page.getByRole("separator", { name: "调整侧栏宽度" });
   await separator.focus();
   for (let index = 0; index < 3; index++)
     await page.keyboard.press("ArrowLeft");
-  await expect(page.locator(".change-panel")).toHaveCSS("width", "280px");
+  await expect(page.locator("#workspace-sidebar")).toHaveCSS("width", "280px");
+  await expect(page.locator(".project-entry").first()).toHaveCSS(
+    "height",
+    "32px",
+  );
   expect(
-    (await page.locator(".file-toolbar .search-input").boundingBox()).width,
-  ).toBeGreaterThanOrEqual(210);
+    await page
+      .locator("#workspace-sidebar")
+      .evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  await page.getByRole("button", { name: "筛选文件", exact: true }).click();
+  expect(
+    (await page.locator(".file-filter-row .search-input").boundingBox()).width,
+  ).toBeGreaterThanOrEqual(180);
   const narrowSearch = await page
-    .locator(".file-toolbar .search-input")
+    .locator(".file-filter-row .search-input")
     .boundingBox();
-  const narrowFilter = await page
-    .getByRole("combobox", { name: "状态筛选" })
-    .boundingBox();
-  expect(narrowFilter.y).toBeGreaterThan(narrowSearch.y);
+  const narrowProvider = await page.locator(".project-entry").first().boundingBox();
+  const narrowCommit = await page.locator(".commit-box").boundingBox();
+  expect(narrowSearch.y).toBeGreaterThan(narrowProvider.y);
+  expect(narrowSearch.y).toBeLessThan(narrowCommit.y);
+  await separator.focus();
   for (let index = 0; index < 12; index++)
     await page.keyboard.press("ArrowRight");
-  await expect(page.locator(".change-panel")).toHaveCSS("width", "520px");
+  await expect(page.locator("#workspace-sidebar")).toHaveCSS("width", "520px");
   const wideSearch = await page
-    .locator(".file-toolbar .search-input")
+    .locator(".file-filter-row .search-input")
     .boundingBox();
-  const wideFilter = await page
-    .getByRole("combobox", { name: "状态筛选" })
-    .boundingBox();
-  expect(Math.abs(wideSearch.y - wideFilter.y)).toBeLessThan(1);
+  const wideCommit = await page.locator(".commit-box").boundingBox();
+  expect(wideSearch.y).toBeLessThan(wideCommit.y);
   expect(wideSearch.width).toBeGreaterThan(300);
   await page.keyboard.press("Home");
-  await expect(page.locator(".change-panel")).toHaveCSS("width", "330px");
+  await expect(page.locator("#workspace-sidebar")).toHaveCSS("width", "330px");
+  // Some Windows sessions (remote desktop, clipboard managers) make the main
+  // process clipboard read return an empty string even right after a write.
+  // Only assert the copied path when the clipboard can actually be read back.
+  const clipboardReadable = await app.evaluate(({ clipboard }) => {
+    const probe = "revx-clipboard-probe";
+    clipboard.writeText(probe);
+    return clipboard.readText() === probe;
+  });
   await page
     .getByRole("button", { name: "复制工作副本路径", exact: true })
     .click();
-  await expect
-    .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
-    .toBe(root);
+  if (clipboardReadable) {
+    await expect
+      .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
+      .toBe(root);
+  } else {
+    console.log("SKIP: 主进程剪贴板不可读，跳过路径复制内容断言");
+    await expect(page.locator(".toast")).toContainText("路径已复制");
+  }
   await fs.mkdir("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/layout-empty-light.png" });
   await page.getByTitle("切换主题", { exact: true }).click();
@@ -139,19 +161,19 @@ try {
     .getByRole("button", { name: "刷新状态 (F5)", exact: true })
     .click();
   await expect(page.locator(".diff-empty")).toContainText("另有 1 个未跟踪项");
-  await page
-    .getByRole("button", { name: "查看未跟踪（1）", exact: true })
-    .click();
+  await expect(
+    page.getByRole("button", { name: "未跟踪的更改", exact: true }),
+  ).toBeVisible();
   await expect(page.locator(".file-row")).toHaveCount(1);
   await page
     .getByRole("textbox", { name: "搜索文件", exact: true })
     .fill("no-match");
   await expect(page.locator(".file-list .empty strong")).toHaveText(
-    "当前筛选无结果",
+    "没有匹配的文件",
   );
   await page
     .locator(".diff-empty")
-    .getByRole("button", { name: "查看全部状态", exact: true })
+    .getByRole("button", { name: "清除搜索", exact: true })
     .click();
   await expect(
     page.getByRole("textbox", { name: "搜索文件", exact: true }),

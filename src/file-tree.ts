@@ -5,6 +5,9 @@ export interface FileNode {
   file?: FileEntry;
   children: FileNode[];
   entries: FileEntry[];
+  // Set when a single-child folder chain is shown as one row.
+  label?: string;
+  fullPath?: string;
 }
 
 // Build once per filtered list; collapsed directories stay in the model.
@@ -46,10 +49,35 @@ export function buildFileTree(files: FileEntry[]): FileNode[] {
 
 export function flattenFileTree(nodes: FileNode[], collapsed: Set<string>) {
   const rows: { node: FileNode; depth: number }[] = [];
+  const last = (value: string) => value.split("/").at(-1) || "";
   const visit = (items: FileNode[], depth: number) => {
     for (const node of items) {
-      rows.push({ node, depth });
-      if (!collapsed.has(node.path)) visit(node.children, depth + 1);
+      // A folder chain that holds a single folder becomes one row, so the files
+      // sit directly underneath it instead of one indented row per level.
+      let merged = node;
+      let file = node.file;
+      const segments = [last(node.path)];
+      while (
+        merged.children.length === 1 &&
+        merged.children[0].children.length > 0
+      ) {
+        merged = merged.children[0];
+        if (!file) file = merged.file;
+        segments.push(last(merged.path));
+      }
+      const row: FileNode =
+        merged === node
+          ? node
+          : {
+              path: node.path,
+              file,
+              children: merged.children,
+              entries: node.entries,
+              label: segments.join("\\"),
+              fullPath: merged.path,
+            };
+      rows.push({ node: row, depth });
+      if (!collapsed.has(row.path)) visit(row.children, depth + 1);
     }
   };
   visit(nodes, 0);

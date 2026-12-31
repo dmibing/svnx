@@ -12,7 +12,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "pack": "npm run build && electron-builder --win --dir",
     "test": "node --test tests/*.test.cjs",
-    "test:desktop": "npm run build && npm run build:portable-splash && node tests/desktop.mjs && node tests/desktop-tree.mjs && node tests/desktop-history.mjs && node tests/desktop-cat.mjs && node tests/desktop-software-update.mjs && node tests/desktop-layout.mjs && node tests/desktop-commit-recovery.mjs && node tests/desktop-merge.mjs && node tests/native-startup.mjs && node tests/desktop-startup.mjs",
+    "test:desktop": "npm run build && npm run build:portable-splash && node tests/desktop.mjs && node tests/desktop-tree.mjs && node tests/desktop-history.mjs && node tests/desktop-cat.mjs && node tests/desktop-software-update.mjs && node tests/desktop-layout.mjs && node tests/desktop-commit-recovery.mjs && node tests/desktop-merge.mjs && node tests/desktop-git.mjs && node tests/desktop-git-pro.mjs && node tests/desktop-branch.mjs && node tests/desktop-remove.mjs && node tests/native-startup.mjs && node tests/desktop-startup.mjs",
     "build:icons": "node scripts/icons.mjs",
     "dist": "npm run build && node scripts/release-channel.cjs && electron-builder --win nsis --x64 --publish never",
     "format": "prettier --write src electron scripts tests",

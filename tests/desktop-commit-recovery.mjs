@@ -68,19 +68,21 @@ try {
   });
   const page = await app.firstWindow();
   await expect(
-    page.getByRole("checkbox", { name: "选择 工作副本根目录", exact: true }),
+    page.getByRole("button", { name: "更改", exact: true }),
   ).toBeVisible({ timeout: 30000 });
-  await page
-    .getByRole("checkbox", { name: "选择 工作副本根目录", exact: true })
-    .check();
+  await expect(
+    page.locator(".file-row input[type=checkbox]"),
+  ).toHaveCount(0);
   await page
     .locator(".workspace-actions")
     .getByRole("button", { name: /^提交/ })
     .click();
   await page.locator("#message").fill("保留这条提交说明\n第二行");
-  await page
-    .getByRole("button", { name: "提交 1 个路径", exact: true })
-    .click();
+  const submitAll = page.getByRole("button", {
+    name: /^提交 \d+ 个路径$/,
+  });
+  await expect(submitAll).toHaveText(/^\s*提交 4 个路径$/);
+  await submitAll.click();
   await expect(page.locator(".commit-recovery")).toContainText(
     "基础版本已过期",
   );
@@ -101,7 +103,7 @@ try {
   await fs.mkdir("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/commit-recovery.png" });
   await page
-    .getByRole("button", { name: "提交 1 个路径", exact: true })
+    .getByRole("button", { name: /^提交 \d+ 个路径$/ })
     .click();
   await expect(
     page.getByRole("heading", { name: "提交成功", exact: true }),

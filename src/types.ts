@@ -60,6 +60,20 @@ export interface Capabilities {
   branches: boolean;
   remote: boolean;
   stash: boolean;
+  rebase: boolean;
+  unstage: boolean;
+  mergeAbort: boolean;
+  tags: boolean;
+  remotes: boolean;
+  cherryPick: boolean;
+  revertCommit: boolean;
+  reset: boolean;
+  amend: boolean;
+  blame: boolean;
+  reflog: boolean;
+  hunkStaging: boolean;
+  submodules: boolean;
+  pullModes: string[];
   clone: boolean;
   checkout: boolean;
   partialUpdate: boolean;
@@ -106,9 +120,15 @@ export interface LogEntry {
   /** SVN revision number, or a Git commit id. */
   revision: number | string;
   author: string;
+  /** Git only: author email, used to resolve the hosting platform avatar. */
+  email?: string;
   date: string;
   message: string;
   paths: LogPath[];
+  /** Git only: parent commit ids, used to draw the commit graph. */
+  parents?: string[];
+  /** Git only: decorations such as "HEAD -> main", "origin/main", "tag: v1". */
+  refs?: string[];
 }
 export interface Plan {
   entries: FileEntry[];
@@ -188,7 +208,9 @@ export interface RevxBridge {
   removeWorkspace(id: string): Promise<Envelope<boolean>>;
   settings(patch: Partial<Settings>): Promise<Envelope<Settings>>;
   chooseEngine(): Promise<Envelope<{ path: string; version: string } | null>>;
-  chooseGitEngine(): Promise<Envelope<{ path: string; version: string } | null>>;
+  chooseGitEngine(): Promise<
+    Envelope<{ path: string; version: string } | null>
+  >;
   chooseExternalTool(): Promise<Envelope<string | null>>;
   externalDiff(params: Record<string, unknown>): Promise<Envelope<boolean>>;
   ai(request: {

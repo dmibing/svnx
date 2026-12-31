@@ -6,6 +6,7 @@ const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 const { GitService } = require("../electron/git.cjs");
 const { runGit } = require("../electron/git-runner.cjs");
+const { parseRemote, detectPlatform } = require("../electron/avatars.cjs");
 const memory = require("../electron/memory.cjs");
 
 let directory;
@@ -88,9 +89,7 @@ before(async () => {
 after(async () => {
   if (directory) {
     const resolved = path.resolve(directory);
-    assert.ok(
-      resolved.startsWith(path.resolve(os.tmpdir()) + path.sep),
-    );
+    assert.ok(resolved.startsWith(path.resolve(os.tmpdir()) + path.sep));
     await fs.rm(resolved, { recursive: true, force: true });
   }
 });
@@ -148,7 +147,11 @@ test("status maps modified, added, deleted, untracked, ignored and renamed entri
   await write(repo, "a.txt", "one\n");
   await write(repo, "b.txt", "two\n");
   await write(repo, "del.txt", "delete me\n");
-  await write(repo, "old name.txt", "rename content line 1\nrename content line 2\n");
+  await write(
+    repo,
+    "old name.txt",
+    "rename content line 1\nrename content line 2\n",
+  );
   await write(repo, "sub/nested.txt", "nested\n");
   commit(repo, "初始提交");
   const { exec } = serve(repo);
@@ -303,7 +306,8 @@ test("partial commit keeps unselected staged changes out of the commit", async (
   );
   await assert.rejects(
     exec("commitPlan", { paths: ["dir/one.txt"] }),
-    (e) => e.code === "VALIDATION" && /所选路径没有可操作的变更/.test(e.message),
+    (e) =>
+      e.code === "VALIDATION" && /所选路径没有可操作的变更/.test(e.message),
   );
   await assert.rejects(
     exec("commit", {
@@ -315,7 +319,7 @@ test("partial commit keeps unselected staged changes out of the commit", async (
   );
 });
 
-test("revert restores modified files and unstages added files with backups", async () => {
+test("revert discards working tree changes and keeps staged content with backups", async () => {
   const repo = await initRepo(path.join(directory, "revert-repo"));
   await write(repo, "a.txt", "original\n");
   commit(repo, "初始");
@@ -331,14 +335,24 @@ test("revert restores modified files and unstages added files with backups", asy
   const plan = await exec("revertPlan", {
     paths: ["a.txt", "added.txt", "untracked.txt"],
   });
-  assert.deepEqual(plan.paths, ["a.txt", "added.txt"]);
+  assert.deepEqual(plan.paths, ["a.txt"]);
+  await assert.rejects(
+    exec("revertPlan", { paths: ["added.txt"] }),
+    (e) => e.code === "VALIDATION",
+  );
   const result = await exec("revert", {
     paths: plan.paths,
     fingerprint: plan.fingerprint,
   });
   assert.match(result.backupId, /^[a-f0-9-]{36}$/);
-  assert.equal(result.output, "已还原。新增文件和未跟踪文件不会被删除。");
-  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "original\n");
+  assert.equal(
+    result.output,
+    "已放弃工作区更改，已暂存内容保留。未跟踪文件不会被删除。",
+  );
+  assert.equal(
+    await fs.readFile(path.join(repo, "a.txt"), "utf8"),
+    "original\n",
+  );
   assert.equal(
     await fs.readFile(path.join(repo, "added.txt"), "utf8"),
     "added content\n",
@@ -350,12 +364,15 @@ test("revert restores modified files and unstages added files with backups", asy
   const entries = await exec("status");
   assert.ok(!entries.some((entry) => entry.path === "a.txt"));
   const addedAfter = entries.find((entry) => entry.path === "added.txt");
-  assert.equal(addedAfter.status, "unversioned");
-  assert.equal(addedAfter.staged, false);
+  assert.equal(addedAfter.status, "added");
+  assert.equal(addedAfter.staged, true);
   const backups = await exec("backups");
   assert.equal(backups[0].reason, "还原前备份");
   await exec("restoreBackup", { backupId: result.backupId });
-  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "changed\n");
+  assert.equal(
+    await fs.readFile(path.join(repo, "a.txt"), "utf8"),
+    "changed\n",
+  );
   await fs.writeFile(path.join(repo, "a.txt"), "second change\n");
   const stale = await exec("revertPlan", { paths: ["a.txt"] });
   await fs.writeFile(path.join(repo, "a.txt"), "third change\n");
@@ -475,7 +492,10 @@ test("incoming without upstream and failing fetch report results and errors", as
   assert.equal(incoming.behind, 0);
   assert.equal(incoming.branch, "main");
   assert.deepEqual(incoming.paths, []);
-  cli(["remote", "add", "origin", path.join(directory, "does-not-exist.git")], repo);
+  cli(
+    ["remote", "add", "origin", path.join(directory, "does-not-exist.git")],
+    repo,
+  );
   await assert.rejects(
     exec("incoming"),
     (e) => /^fetch:/.test(e.message) && !!e.code,
@@ -542,7 +562,10 @@ test("branches, switching, creation, deletion and clean merge", async () => {
   assert.equal(state.branches[0].current, true);
   assert.equal(state.branches[0].sha, cli(["rev-parse", "main"], repo).trim());
   assert.equal(state.branches[0].upstream, "origin/main");
-  assert.deepEqual(state.remotes.map((remote) => remote.name), ["origin"]);
+  assert.deepEqual(
+    state.remotes.map((remote) => remote.name),
+    ["origin"],
+  );
   assert.equal(state.remotes[0].url, bare);
   const switched = await exec("switchBranch", { name: "dev", create: true });
   assert.equal(switched.branch, "dev");
@@ -668,7 +691,10 @@ test("merge conflicts, conflict inspection and all resolve strategies", async ()
     fingerprint: conflict.fingerprint,
     content: "merged1\n",
   });
-  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "merged1\n");
+  assert.equal(
+    await fs.readFile(path.join(repo, "a.txt"), "utf8"),
+    "merged1\n",
+  );
   const resolved = await conflictedEntry();
   assert.equal(resolved.status, "modified");
   assert.equal(resolved.staged, true);
@@ -745,10 +771,7 @@ test("merge pull conflict is reported in update result and resolves with theirs-
     accept: "theirs-full",
     fingerprint: conflict.fingerprint,
   });
-  assert.equal(
-    await fs.readFile(path.join(repo, "a.txt"), "utf8"),
-    "theirs\n",
-  );
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "theirs\n");
   assert.equal(
     (await exec("status")).find((entry) => entry.path === "a.txt").status,
     "modified",
@@ -768,7 +791,10 @@ test("stash, stash list, pop, drop and pop conflicts", async () => {
   await write(repo, "untracked.txt", "untracked\n");
   const pushed = await exec("stash", { message: "我的暂存" });
   assert.match(pushed.output, /stash|Saved/i);
-  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "original\n");
+  assert.equal(
+    await fs.readFile(path.join(repo, "a.txt"), "utf8"),
+    "original\n",
+  );
   await assert.rejects(fs.stat(path.join(repo, "untracked.txt")), {
     code: "ENOENT",
   });
@@ -796,7 +822,10 @@ test("stash, stash list, pop, drop and pop conflicts", async () => {
   assert.match(dropped.output, /Dropped/);
   assert.deepEqual(dropped.conflicts, []);
   assert.equal((await exec("stashList")).length, 0);
-  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "original\n");
+  assert.equal(
+    await fs.readFile(path.join(repo, "a.txt"), "utf8"),
+    "original\n",
+  );
   await assert.rejects(fs.stat(path.join(repo, "untracked.txt")), {
     code: "ENOENT",
   });
@@ -826,18 +855,26 @@ test("add, delete, untrack, untrackAndIgnore, move and cleanup", async () => {
   await write(repo, "ignore-me.txt", "ignored later\n");
   await write(repo, "sub/deep.txt", "deep\n");
   await write(repo, "a[1].txt", "brackets\n");
-  await write(repo, "move-me.txt", "move content line 1\nmove content line 2\n");
+  await write(
+    repo,
+    "move-me.txt",
+    "move content line 1\nmove content line 2\n",
+  );
   commit(repo, "初始");
   const { exec } = serve(repo);
   await write(repo, "new.txt", "new\n");
   const added = await exec("add", { paths: ["new.txt"] });
   assert.equal(typeof added.output, "string");
-  const afterAdd = (await exec("status")).find((entry) => entry.path === "new.txt");
+  const afterAdd = (await exec("status")).find(
+    (entry) => entry.path === "new.txt",
+  );
   assert.equal(afterAdd.status, "added");
   assert.equal(afterAdd.staged, true);
   const direct = await exec("delete", { paths: ["remove.txt"], backup: false });
   assert.equal(direct.backupId, undefined);
-  await assert.rejects(fs.stat(path.join(repo, "remove.txt")), { code: "ENOENT" });
+  await assert.rejects(fs.stat(path.join(repo, "remove.txt")), {
+    code: "ENOENT",
+  });
   const backed = await exec("delete", { paths: ["keep-local.txt"] });
   assert.match(backed.backupId, /^[a-f0-9-]{36}$/);
   const backupList = await exec("backups");
@@ -1166,7 +1203,13 @@ test("path guard rejects traversal, .git, absolute paths and symlinks; unsupport
     exec("add", { paths: ["linked"] }),
     (e) => e.code === "VALIDATION",
   );
-  for (const method of ["properties", "setProperty", "lock", "unlock", "syncCommit"])
+  for (const method of [
+    "properties",
+    "setProperty",
+    "lock",
+    "unlock",
+    "syncCommit",
+  ])
     await assert.rejects(
       exec(method, {}),
       (e) => e.code === "VALIDATION" && /Git 模式不支持此操作/.test(e.message),
@@ -1321,14 +1364,1085 @@ test("aiContext prefers staged changes, falls back to working tree, filters path
   assert.equal(untrackedOnly.text.split("# 差异")[1], "");
   await write(repo, "big.txt", "seed\n");
   commit(repo, "添加大文件");
-  await fs.writeFile(
-    path.join(repo, "big.txt"),
-    "中文行内容\n".repeat(12000),
-  );
+  await fs.writeFile(path.join(repo, "big.txt"), "中文行内容\n".repeat(12000));
   const truncated = await exec("aiContext", { paths: ["big.txt"] });
   assert.equal(truncated.source, "working");
   assert.equal(truncated.truncated, true);
   assert.ok(truncated.text.endsWith("…（差异超过上限，已截断）"));
   assert.equal(truncated.bytes, Buffer.byteLength(truncated.text, "utf8"));
   assert.ok(truncated.bytes <= memory.limits.maxAiContextBytes);
+});
+
+test("unstage returns staged changes to the working tree", async () => {
+  const repo = await initRepo(path.join(directory, "unstage-repo"));
+  await write(repo, "a.txt", "one\n");
+  commit(repo, "初始提交");
+  const { exec } = serve(repo);
+  await fs.appendFile(path.join(repo, "a.txt"), "two\n");
+  await write(repo, "new.txt", "new\n");
+  await exec("add", { paths: ["a.txt", "new.txt"] });
+  assert.equal(
+    (await exec("status")).find((entry) => entry.path === "a.txt").staged,
+    true,
+  );
+  const result = await exec("unstage", { paths: ["a.txt", "new.txt"] });
+  assert.deepEqual(result.paths.sort(), ["a.txt", "new.txt"]);
+  const byPath = new Map(
+    (await exec("status")).map((entry) => [entry.path, entry]),
+  );
+  assert.equal(byPath.get("a.txt").staged, false);
+  assert.equal(byPath.get("a.txt").status, "modified");
+  assert.equal(byPath.get("new.txt").status, "unversioned");
+  assert.equal(
+    await fs.readFile(path.join(repo, "a.txt"), "utf8"),
+    "one\ntwo\n",
+  );
+  await assert.rejects(
+    exec("unstage", { paths: ["a.txt"] }),
+    (e) => e.code === "VALIDATION" && /没有已暂存的更改/.test(e.message),
+  );
+});
+
+test("rebase replays commits and stops, continues, skips or aborts on conflicts", async () => {
+  const repo = await initRepo(path.join(directory, "rebase-repo"));
+  await write(repo, "f.txt", "base\n");
+  await write(repo, "g.txt", "base\n");
+  commit(repo, "基础");
+  const { exec } = serve(repo);
+  assert.deepEqual(await exec("inProgress"), {
+    rebase: null,
+    merge: null,
+    cherryPick: null,
+    revert: null,
+  });
+
+  // A clean rebase replays the branch on top of the target.
+  cli(["switch", "-c", "topic"], repo);
+  await write(repo, "g.txt", "topic\n");
+  commit(repo, "主题");
+  cli(["switch", "main"], repo);
+  await write(repo, "f.txt", "main\n");
+  commit(repo, "主干");
+  cli(["switch", "topic"], repo);
+  const before = cli(["rev-parse", "HEAD"], repo).trim();
+  const clean = await exec("rebase", { name: "main" });
+  assert.deepEqual(clean.conflicts, []);
+  assert.notEqual(cli(["rev-parse", "HEAD"], repo).trim(), before);
+  assert.equal(cli(["log", "-1", "--format=%s"], repo).trim(), "主题");
+  assert.equal(await fs.readFile(path.join(repo, "f.txt"), "utf8"), "main\n");
+  assert.equal((await exec("inProgress")).rebase, null);
+
+  // Uncommitted changes block a rebase.
+  await fs.appendFile(path.join(repo, "g.txt"), "dirty\n");
+  await assert.rejects(
+    exec("rebase", { name: "main" }),
+    (e) => e.code === "DIRTY" && /未提交的修改/.test(e.message),
+  );
+  cli(["checkout", "--", "g.txt"], repo);
+
+  // A conflicting rebase stops, and continues once the conflict is resolved.
+  cli(["switch", "-c", "clash", "main~1"], repo);
+  await write(repo, "f.txt", "clash\n");
+  commit(repo, "冲突分支");
+  const stopped = await exec("rebase", { name: "main" });
+  assert.deepEqual(stopped.conflicts, ["f.txt"]);
+  const state = await exec("inProgress");
+  assert.equal(state.rebase.branch, "clash");
+  assert.equal(state.merge, null);
+  await write(repo, "f.txt", "resolved\n");
+  await exec("add", { paths: ["f.txt"] });
+  const continued = await exec("rebaseControl", { action: "continue" });
+  assert.equal(continued.active, false);
+  assert.deepEqual(continued.conflicts, []);
+  assert.equal(
+    await fs.readFile(path.join(repo, "f.txt"), "utf8"),
+    "resolved\n",
+  );
+  assert.equal((await exec("inProgress")).rebase, null);
+
+  // Aborting restores the branch exactly.
+  cli(["switch", "-c", "abort-me", "main~1"], repo);
+  await write(repo, "f.txt", "abort-me\n");
+  commit(repo, "待中止");
+  const head = cli(["rev-parse", "HEAD"], repo).trim();
+  await exec("rebase", { name: "main" });
+  const aborted = await exec("rebaseControl", { action: "abort" });
+  assert.equal(aborted.active, false);
+  assert.equal(cli(["rev-parse", "HEAD"], repo).trim(), head);
+  assert.equal(
+    await fs.readFile(path.join(repo, "f.txt"), "utf8"),
+    "abort-me\n",
+  );
+
+  // Skipping drops the conflicting commit and finishes the rebase.
+  cli(["switch", "-c", "skip-me", "main~1"], repo);
+  await write(repo, "f.txt", "skip-me\n");
+  commit(repo, "待跳过");
+  await exec("rebase", { name: "main" });
+  const skipped = await exec("rebaseControl", { action: "skip" });
+  assert.equal(skipped.active, false);
+  assert.equal(
+    cli(["rev-parse", "--abbrev-ref", "HEAD"], repo).trim(),
+    "skip-me",
+  );
+  assert.equal(await fs.readFile(path.join(repo, "f.txt"), "utf8"), "main\n");
+});
+
+test("author email reaches the log and avatars stay empty without a platform", async () => {
+  const repo = await initRepo(path.join(directory, "avatar-repo"));
+  await write(repo, "a.txt", "a\n");
+  commit(repo, "初始");
+  const { exec } = serve(repo);
+  const [entry] = await exec("log", { path: "", limit: 1 });
+  assert.equal(entry.author, "测试用户");
+  assert.equal(entry.email, "test@example.com");
+  // 没有远端就没有托管平台，头像一律为空，前端回落成首字母圆圈。
+  const result = await exec("avatars", { emails: ["test@example.com"] });
+  assert.deepEqual(result.avatars, { "test@example.com": null });
+});
+
+test("avatar platform detection reads every remote url form", () => {
+  assert.deepEqual(parseRemote("https://github.com/owner/svnx.git"), {
+    host: "github.com",
+    hostWithPort: "github.com",
+    protocol: "https",
+    owner: "owner",
+    repo: "svnx",
+  });
+  assert.deepEqual(parseRemote("git@github.com:owner/svnx.git"), {
+    host: "github.com",
+    hostWithPort: "github.com",
+    protocol: "ssh",
+    owner: "owner",
+    repo: "svnx",
+  });
+  // 地址里的凭据不能被带到请求里，子群组路径原样保留。
+  const withCredentials = parseRemote(
+    "https://user:token@gitlab.com/group/sub/svnx.git",
+  );
+  assert.equal(withCredentials.host, "gitlab.com");
+  assert.equal(withCredentials.owner, "group/sub");
+  assert.equal(withCredentials.repo, "svnx");
+  assert.equal(parseRemote("not a url"), null);
+  assert.equal(parseRemote("C:\\path\\to\\repo"), null);
+
+  assert.deepEqual(detectPlatform("https://github.com/owner/svnx.git"), {
+    kind: "github",
+    base: "https://api.github.com",
+    owner: "owner",
+    repo: "svnx",
+  });
+  assert.deepEqual(detectPlatform("git@gitlab.com:group/sub/svnx.git"), {
+    kind: "gitlab",
+    base: "https://gitlab.com",
+  });
+  assert.deepEqual(
+    detectPlatform("https://gitlab.example.com/group/svnx.git"),
+    {
+      kind: "gitlab",
+      base: "https://gitlab.example.com",
+    },
+  );
+  assert.deepEqual(detectPlatform("http://gitlab.example.com/group/svnx.git"), {
+    kind: "gitlab",
+    base: "http://gitlab.example.com",
+  });
+  assert.equal(detectPlatform("https://git.example.com/owner/svnx.git"), null);
+  assert.equal(detectPlatform("https://gitee.com/owner/svnx.git"), null);
+  assert.equal(detectPlatform(""), null);
+});
+
+test("merge preview counts the files a merge or a rebase would bring in", async () => {
+  const repo = await initRepo(path.join(directory, "merge-preview-repo"));
+  await write(repo, "base.txt", "base\n");
+  commit(repo, "基础");
+  cli(["switch", "-c", "feature"], repo);
+  await write(repo, "base.txt", "feature side\n");
+  await write(repo, "feature.txt", "feature\n");
+  commit(repo, "特性");
+  cli(["switch", "main"], repo);
+  await write(repo, "main.txt", "main\n");
+  commit(repo, "主干");
+  const { exec } = serve(repo);
+  const head = cli(["rev-parse", "HEAD"], repo).trim();
+
+  // 合并：来源分支相对合并基点的改动。
+  const merge = await exec("mergePreview", { name: "feature" });
+  assert.equal(merge.mode, "merge");
+  assert.equal(merge.count, merge.files.length);
+  assert.deepEqual(merge.files.map((file) => file.path).sort(), [
+    "base.txt",
+    "feature.txt",
+  ]);
+
+  // 变基：当前分支相对合并基点的改动。
+  const rebase = await exec("mergePreview", {
+    name: "feature",
+    mode: "rebase",
+  });
+  assert.equal(rebase.mode, "rebase");
+  assert.deepEqual(
+    rebase.files.map((file) => file.path),
+    ["main.txt"],
+  );
+
+  // 预览是只读的：HEAD 与工作副本都不变。
+  assert.equal(cli(["rev-parse", "HEAD"], repo).trim(), head);
+  assert.equal((await exec("status")).length, 0);
+
+  // 不存在的分支必须报错，而不是报告 0 个文件。
+  await assert.rejects(exec("mergePreview", { name: "missing" }));
+});
+
+test("a conflicted merge can be aborted", async () => {
+  const repo = await initRepo(path.join(directory, "merge-abort-repo"));
+  await write(repo, "f.txt", "base\n");
+  commit(repo, "基础");
+  cli(["switch", "-c", "side"], repo);
+  await write(repo, "f.txt", "side\n");
+  commit(repo, "侧支");
+  cli(["switch", "main"], repo);
+  await write(repo, "f.txt", "main\n");
+  commit(repo, "主干");
+  const { exec } = serve(repo);
+  const merged = await exec("merge", { name: "side" });
+  assert.deepEqual(merged.conflicts, ["f.txt"]);
+  const state = await exec("inProgress");
+  assert.ok(state.merge);
+  assert.equal(state.rebase, null);
+  await exec("mergeAbort");
+  assert.deepEqual(await exec("inProgress"), {
+    rebase: null,
+    merge: null,
+    cherryPick: null,
+    revert: null,
+  });
+  assert.equal(await fs.readFile(path.join(repo, "f.txt"), "utf8"), "main\n");
+  await assert.rejects(
+    exec("mergeAbort"),
+    (e) => e.code === "VALIDATION" && /没有进行中的合并/.test(e.message),
+  );
+});
+
+test("tags lists lightweight and annotated tags, creates and deletes them", async () => {
+  const repo = await initRepo(path.join(directory, "tags-repo"));
+  await write(repo, "a.txt", "a\n");
+  const first = commit(repo, "初始");
+  const { exec } = serve(repo);
+  assert.deepEqual((await exec("tags")).tags, []);
+  const light = await exec("createTag", { name: "v0.1", revision: first });
+  assert.equal(light.name, "v0.1");
+  assert.equal(light.sha, first);
+  await write(repo, "b.txt", "b\n");
+  const second = commit(repo, "第二次");
+  const annotated = await exec("createTag", {
+    name: "v1.0",
+    revision: "HEAD",
+    message: "正式发布",
+  });
+  assert.equal(annotated.sha, second);
+  const listed = await exec("tags");
+  const byName = new Map(listed.tags.map((tag) => [tag.name, tag]));
+  assert.equal(byName.get("v0.1").annotated, false);
+  assert.equal(byName.get("v0.1").sha, first);
+  assert.equal(byName.get("v0.1").message, "");
+  assert.ok(byName.get("v0.1").date);
+  assert.equal(byName.get("v1.0").annotated, true);
+  assert.equal(byName.get("v1.0").sha, second);
+  assert.equal(byName.get("v1.0").message, "正式发布");
+  assert.ok(byName.get("v1.0").date);
+  const moved = await exec("createTag", {
+    name: "v0.1",
+    revision: second,
+    message: "移动标签",
+    force: true,
+  });
+  assert.equal(moved.sha, second);
+  const afterMove = (await exec("tags")).tags.find(
+    (tag) => tag.name === "v0.1",
+  );
+  assert.equal(afterMove.annotated, true);
+  assert.equal(afterMove.sha, second);
+  await assert.rejects(exec("createTag", { name: "v1.0", revision: first }));
+  const removed = await exec("deleteTag", { name: "v0.1" });
+  assert.equal(removed.name, "v0.1");
+  assert.match(removed.output, /Deleted tag/i);
+  assert.ok(!(await exec("tags")).tags.some((tag) => tag.name === "v0.1"));
+});
+
+test("checkoutRevision detaches and reset supports soft, mixed and hard", async () => {
+  const repo = await initRepo(path.join(directory, "reset-repo"));
+  await write(repo, "a.txt", "v1\n");
+  const first = commit(repo, "第一");
+  await write(repo, "a.txt", "v2\n");
+  const second = commit(repo, "第二");
+  await write(repo, "a.txt", "v3\n");
+  commit(repo, "第三");
+  const { exec } = serve(repo);
+  const detached = await exec("checkoutRevision", { revision: first });
+  assert.equal(detached.detached, true);
+  assert.equal(detached.head, first);
+  assert.equal(typeof detached.output, "string");
+  assert.equal((await exec("branches")).detached, true);
+  await exec("switchBranch", { name: "main" });
+  const soft = await exec("reset", { revision: second, mode: "soft" });
+  assert.equal(soft.head, second);
+  assert.equal(soft.mode, "soft");
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "v3\n");
+  assert.ok(
+    (await exec("status")).some(
+      (entry) => entry.path === "a.txt" && entry.staged,
+    ),
+  );
+  const mixed = await exec("reset", { revision: "HEAD", mode: "mixed" });
+  assert.equal(mixed.head, second);
+  assert.equal(mixed.mode, "mixed");
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "v3\n");
+  assert.ok(!(await exec("status")).some((entry) => entry.staged));
+  const hard = await exec("reset", { revision: second, mode: "hard" });
+  assert.equal(hard.mode, "hard");
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "v2\n");
+  assert.equal((await exec("status")).length, 0);
+});
+
+test("cherryPick picks commits and handles conflicts with continue, abort and skip", async () => {
+  const repo = await initRepo(path.join(directory, "cherry-repo"));
+  await write(repo, "a.txt", "base\n");
+  await write(repo, "shared.txt", "base\n");
+  const base = commit(repo, "基础");
+  const { exec } = serve(repo);
+  cli(["switch", "-c", "clean-side", base], repo);
+  await write(repo, "clean.txt", "clean\n");
+  const cleanSha = commit(repo, "干净提交");
+  cli(["switch", "main"], repo);
+  const beforeClean = cli(["rev-parse", "HEAD"], repo).trim();
+  const picked = await exec("cherryPick", { revision: cleanSha });
+  assert.notEqual(picked.head, beforeClean);
+  assert.equal(typeof picked.output, "string");
+  assert.ok(
+    picked.files.some(
+      (file) => file.path === "clean.txt" && file.status === "A",
+    ),
+  );
+  assert.equal(
+    await fs.readFile(path.join(repo, "clean.txt"), "utf8"),
+    "clean\n",
+  );
+  assert.equal((await exec("inProgress")).cherryPick, null);
+  await assert.rejects(
+    exec("cherryPickControl", { action: "abort" }),
+    (e) => e.code === "VALIDATION" && /没有进行中的拣选/.test(e.message),
+  );
+  // continue after resolving a conflict
+  cli(["switch", "-c", "clash", base], repo);
+  await write(repo, "shared.txt", "clash\n");
+  const clashSha = commit(repo, "冲突提交");
+  cli(["switch", "main"], repo);
+  await write(repo, "shared.txt", "main change\n");
+  commit(repo, "主干修改");
+  const conflicted = await exec("cherryPick", { revision: clashSha });
+  assert.deepEqual(conflicted.conflicts, ["shared.txt"]);
+  assert.match(conflicted.output, /CONFLICT/);
+  const state = await exec("inProgress");
+  assert.equal(state.cherryPick.head, clashSha);
+  assert.equal(state.revert, null);
+  await write(repo, "shared.txt", "resolved pick\n");
+  await exec("add", { paths: ["shared.txt"] });
+  const continued = await exec("cherryPickControl", { action: "continue" });
+  assert.equal(continued.head, cli(["rev-parse", "HEAD"], repo).trim());
+  assert.equal(cli(["log", "-1", "--format=%s"], repo).trim(), "冲突提交");
+  assert.equal(
+    await fs.readFile(path.join(repo, "shared.txt"), "utf8"),
+    "resolved pick\n",
+  );
+  assert.equal((await exec("inProgress")).cherryPick, null);
+  // abort restores HEAD
+  cli(["switch", "-c", "clash2", base], repo);
+  await write(repo, "shared.txt", "clash2\n");
+  const clash2 = commit(repo, "冲突提交二");
+  cli(["switch", "main"], repo);
+  await write(repo, "shared.txt", "main change 2\n");
+  commit(repo, "主干修改二");
+  const headBeforeAbort = cli(["rev-parse", "HEAD"], repo).trim();
+  const conflict2 = await exec("cherryPick", { revision: clash2 });
+  assert.deepEqual(conflict2.conflicts, ["shared.txt"]);
+  const aborted = await exec("cherryPickControl", { action: "abort" });
+  assert.equal(aborted.head, headBeforeAbort);
+  assert.equal(cli(["rev-parse", "HEAD"], repo).trim(), headBeforeAbort);
+  assert.equal(
+    await fs.readFile(path.join(repo, "shared.txt"), "utf8"),
+    "main change 2\n",
+  );
+  assert.equal((await exec("inProgress")).cherryPick, null);
+  // skip drops the conflicting commit
+  cli(["switch", "-c", "clash3", base], repo);
+  await write(repo, "shared.txt", "clash3\n");
+  const clash3 = commit(repo, "冲突提交三");
+  cli(["switch", "main"], repo);
+  await write(repo, "shared.txt", "main change 3\n");
+  commit(repo, "主干修改三");
+  const headBeforeSkip = cli(["rev-parse", "HEAD"], repo).trim();
+  const conflict3 = await exec("cherryPick", { revision: clash3 });
+  assert.deepEqual(conflict3.conflicts, ["shared.txt"]);
+  const skipped = await exec("cherryPickControl", { action: "skip" });
+  assert.equal(skipped.head, headBeforeSkip);
+  assert.equal(cli(["rev-parse", "HEAD"], repo).trim(), headBeforeSkip);
+  assert.equal(
+    await fs.readFile(path.join(repo, "shared.txt"), "utf8"),
+    "main change 3\n",
+  );
+  assert.equal((await exec("inProgress")).cherryPick, null);
+});
+
+test("continue finishes a pick or revert whose resolved result is empty", async () => {
+  const repo = await initRepo(path.join(directory, "empty-continue-repo"));
+  await write(repo, "shared.txt", "line 1\nline 2\nline 3\n");
+  commit(repo, "基础");
+  cli(["switch", "-c", "side"], repo);
+  await write(repo, "shared.txt", "line 1\nline 2\nline 3 侧改动\n");
+  const pick = commit(repo, "侧提交");
+  cli(["switch", "main"], repo);
+  await write(repo, "shared.txt", "line 1\nline 2\nline 3 主干改动\n");
+  commit(repo, "主干提交");
+  const { exec } = serve(repo);
+  const conflicted = await exec("cherryPick", { revision: pick });
+  assert.deepEqual(conflicted.conflicts, ["shared.txt"]);
+  // Resolving with the current content leaves nothing to commit.
+  await write(repo, "shared.txt", "line 1\nline 2\nline 3 主干改动\n");
+  await exec("add", { paths: ["shared.txt"] });
+  const continued = await exec("cherryPickControl", { action: "continue" });
+  assert.equal(continued.head, cli(["rev-parse", "HEAD"], repo).trim());
+  assert.equal(cli(["log", "-1", "--format=%s"], repo).trim(), "侧提交");
+  assert.equal((await exec("inProgress")).cherryPick, null);
+
+  await write(repo, "shared.txt", "line 1\nline 2\nline 3 改动 Z\n");
+  const target = commit(repo, "改动 Z");
+  await write(repo, "shared.txt", "line 1\nline 2\nline 3 改动 W\n");
+  commit(repo, "改动 W");
+  try {
+    cli(["revert", "--no-edit", target], repo);
+  } catch {
+    // The revert conflicts with the later change on the same line.
+  }
+  await write(repo, "shared.txt", "line 1\nline 2\nline 3 改动 W\n");
+  await exec("add", { paths: ["shared.txt"] });
+  await exec("revertControl", { action: "continue" });
+  assert.match(cli(["log", "-1", "--format=%s"], repo).trim(), /^Revert/);
+  assert.equal((await exec("inProgress")).revert, null);
+});
+
+test("revertCommit reverts clean commits, reports conflicts, and amend rewrites HEAD", async () => {
+  const repo = await initRepo(path.join(directory, "revert-commit-repo"));
+  await write(repo, "a.txt", "base\n");
+  await write(repo, "f.txt", "base\n");
+  commit(repo, "基础");
+  const { exec } = serve(repo);
+  await write(repo, "g.txt", "g\n");
+  const addSha = commit(repo, "新增 g");
+  const beforeRevert = cli(["rev-parse", "HEAD"], repo).trim();
+  const reverted = await exec("revertCommit", { revision: addSha });
+  assert.notEqual(reverted.head, beforeRevert);
+  assert.equal(typeof reverted.output, "string");
+  assert.ok(
+    reverted.files.some((file) => file.path === "g.txt" && file.status === "D"),
+  );
+  await assert.rejects(fs.stat(path.join(repo, "g.txt")), { code: "ENOENT" });
+  await write(repo, "f.txt", "A\n");
+  const shaA = commit(repo, "修改 f 为 A");
+  await write(repo, "f.txt", "B\n");
+  commit(repo, "修改 f 为 B");
+  const headBefore = cli(["rev-parse", "HEAD"], repo).trim();
+  const conflicted = await exec("revertCommit", { revision: shaA });
+  assert.deepEqual(conflicted.conflicts, ["f.txt"]);
+  assert.match(conflicted.output, /CONFLICT/);
+  const state = await exec("inProgress");
+  assert.equal(state.revert.head, shaA);
+  assert.equal(state.cherryPick, null);
+  cli(["revert", "--abort"], repo);
+  assert.equal(cli(["rev-parse", "HEAD"], repo).trim(), headBefore);
+  assert.equal((await exec("inProgress")).revert, null);
+  await write(repo, "amended.txt", "amended\n");
+  const amend = await exec("amend", {
+    message: "改写提交说明",
+    paths: ["amended.txt"],
+  });
+  assert.equal(amend.message, "改写提交说明");
+  assert.equal(amend.head, cli(["rev-parse", "HEAD"], repo).trim());
+  assert.equal(cli(["log", "-1", "--format=%s"], repo).trim(), "改写提交说明");
+  assert.ok(
+    cli(["show", "--name-only", "--format=", "HEAD"], repo).includes(
+      "amended.txt",
+    ),
+  );
+  await write(repo, "unstaged.txt", "keep\n");
+  await exec("amend", { message: "再次改写" });
+  assert.equal(cli(["log", "-1", "--format=%s"], repo).trim(), "再次改写");
+  assert.ok(
+    !cli(["show", "--name-only", "--format=", "HEAD"], repo).includes(
+      "unstaged.txt",
+    ),
+  );
+});
+
+test("renameBranch renames branches and setUpstream sets and clears upstream", async () => {
+  const { repo } = await remoteSetup("rename-upstream");
+  const { exec } = serve(repo);
+  const renamed = await exec("renameBranch", {
+    name: "main",
+    newName: "trunk",
+  });
+  assert.equal(renamed.name, "trunk");
+  assert.equal(typeof renamed.output, "string");
+  assert.equal((await exec("branches")).current, "trunk");
+  assert.equal(
+    cli(["rev-parse", "--abbrev-ref", "HEAD"], repo).trim(),
+    "trunk",
+  );
+  const unset = await exec("setUpstream", { upstream: null });
+  assert.equal(unset.upstream, null);
+  assert.equal(
+    (await exec("branches")).branches.find((branch) => branch.name === "trunk")
+      .upstream,
+    null,
+  );
+  const set = await exec("setUpstream", { upstream: "origin/main" });
+  assert.equal(set.upstream, "origin/main");
+  assert.equal(
+    (await exec("branches")).branches.find((branch) => branch.name === "trunk")
+      .upstream,
+    "origin/main",
+  );
+});
+
+test("remotes lists, adds, updates and removes remotes", async () => {
+  const { repo, bare } = await remoteSetup("remotes-repo");
+  const { exec } = serve(repo);
+  const initial = await exec("remotes");
+  assert.equal(initial.remotes.length, 1);
+  assert.equal(initial.remotes[0].name, "origin");
+  assert.equal(initial.remotes[0].fetchUrl, bare);
+  assert.equal(initial.remotes[0].pushUrl, bare);
+  const mirrorBare = path.join(directory, "remotes-repo", "mirror.git");
+  await fs.mkdir(mirrorBare, { recursive: true });
+  cli(["init", "--bare", "-b", "main", "."], mirrorBare);
+  const added = await exec("addRemote", { name: "mirror", url: mirrorBare });
+  assert.deepEqual(added.remotes.map((remote) => remote.name).sort(), [
+    "mirror",
+    "origin",
+  ]);
+  assert.equal(typeof added.output, "string");
+  assert.equal(
+    added.remotes.find((remote) => remote.name === "mirror").fetchUrl,
+    mirrorBare,
+  );
+  const otherUrl = path.join(directory, "remotes-repo", "other.git");
+  const updated = await exec("setRemoteUrl", { name: "mirror", url: otherUrl });
+  assert.equal(
+    updated.remotes.find((remote) => remote.name === "mirror").fetchUrl,
+    otherUrl,
+  );
+  assert.equal(
+    updated.remotes.find((remote) => remote.name === "mirror").pushUrl,
+    otherUrl,
+  );
+  const removed = await exec("removeRemote", { name: "mirror" });
+  assert.deepEqual(
+    removed.remotes.map((remote) => remote.name),
+    ["origin"],
+  );
+});
+
+test("compare lists file actions including renames between revisions", async () => {
+  const repo = await initRepo(path.join(directory, "compare-repo"));
+  await write(repo, "a.txt", "line1\nline2\nline3\n");
+  await write(repo, "gone.txt", "bye\n");
+  const first = commit(repo, "第一");
+  await fs.rename(path.join(repo, "a.txt"), path.join(repo, "renamed.txt"));
+  await fs.appendFile(path.join(repo, "renamed.txt"), "line4\n");
+  await fs.rm(path.join(repo, "gone.txt"));
+  await write(repo, "added.txt", "new\n");
+  const second = commit(repo, "第二");
+  const { exec } = serve(repo);
+  const result = await exec("compare", { from: first, to: second });
+  const byPath = new Map(result.files.map((file) => [file.path, file]));
+  const renamed = byPath.get("renamed.txt");
+  assert.equal(renamed.action, "R");
+  assert.equal(renamed.oldPath, "a.txt");
+  assert.equal(byPath.get("gone.txt").action, "D");
+  assert.equal(byPath.get("added.txt").action, "A");
+  assert.equal(byPath.get("added.txt").oldPath, undefined);
+});
+
+test("blame reports line authors, dates, messages and uncommitted lines", async () => {
+  const repo = await initRepo(path.join(directory, "blame-repo"));
+  await write(repo, "doc.txt", "first line\nsecond line\n");
+  const first = commit(repo, "初始文档");
+  const { exec } = serve(repo);
+  await fs.writeFile(path.join(repo, "doc.txt"), "first line\nmodified line\n");
+  const result = await exec("blame", { path: "doc.txt" });
+  assert.equal(result.path, "doc.txt");
+  assert.equal(result.revision, undefined);
+  assert.equal(result.lines.length, 2);
+  const [one, two] = result.lines;
+  assert.equal(one.number, 1);
+  assert.equal(one.sha, first);
+  assert.equal(one.author, "测试用户");
+  assert.ok(one.date);
+  assert.equal(one.message, "初始文档");
+  assert.equal(one.text, "first line");
+  assert.equal(one.uncommitted, undefined);
+  assert.equal(two.number, 2);
+  assert.match(two.sha, /^0{40}$/);
+  assert.equal(two.uncommitted, true);
+  assert.equal(two.text, "modified line");
+  const historic = await exec("blame", { path: "doc.txt", revision: first });
+  assert.equal(historic.revision, first);
+  assert.equal(historic.lines.length, 2);
+  assert.ok(
+    historic.lines.every((line) => line.sha === first && !line.uncommitted),
+  );
+  assert.equal(historic.lines[1].text, "second line");
+});
+
+test("reflog returns selectors, actions and messages", async () => {
+  const repo = await initRepo(path.join(directory, "reflog-repo"));
+  await write(repo, "a.txt", "a\n");
+  const first = commit(repo, "第一次提交");
+  await write(repo, "a.txt", "b\n");
+  const second = commit(repo, "第二次提交");
+  const { exec } = serve(repo);
+  const result = await exec("reflog", { limit: 10 });
+  assert.ok(result.entries.length >= 2);
+  assert.equal(result.entries[0].sha, second);
+  assert.equal(result.entries[0].selector, "HEAD@{0}");
+  assert.equal(result.entries[0].action, "commit");
+  assert.ok(result.entries[0].message.includes("第二次提交"));
+  assert.ok(result.entries[0].date);
+  assert.equal(result.entries[1].sha, first);
+  assert.equal(result.entries[1].selector, "HEAD@{1}");
+  const limited = await exec("reflog", { limit: 1 });
+  assert.equal(limited.entries.length, 1);
+});
+
+test("applyPatch stages, unstages and discards via stdin without shell arguments", async () => {
+  const repo = await initRepo(path.join(directory, "patch-repo"));
+  await write(repo, "a.txt", "one\n");
+  commit(repo, "初始");
+  const { exec } = serve(repo);
+  await fs.writeFile(path.join(repo, "a.txt"), "two\n");
+  const patch = cli(["diff"], repo);
+  assert.match(patch, /-one\n\+two/);
+  const staged = await exec("applyPatch", { patch, mode: "stage" });
+  assert.equal(staged.applied, true);
+  assert.equal(typeof staged.output, "string");
+  let entry = (await exec("status")).find((item) => item.path === "a.txt");
+  assert.equal(entry.staged, true);
+  assert.equal(entry.status, "modified");
+  const unstaged = await exec("applyPatch", { patch, mode: "unstage" });
+  assert.equal(unstaged.applied, true);
+  entry = (await exec("status")).find((item) => item.path === "a.txt");
+  assert.equal(entry.staged, false);
+  assert.equal(entry.status, "modified");
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "two\n");
+  const discarded = await exec("applyPatch", { patch, mode: "discard" });
+  assert.equal(discarded.applied, true);
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "one\n");
+  assert.equal((await exec("status")).length, 0);
+  await assert.rejects(
+    exec("applyPatch", { patch: "this is not a patch\n", mode: "stage" }),
+    (e) => e.code === "VALIDATION" && /无法应用补丁/.test(e.message),
+  );
+});
+
+test("clean removes untracked files and directories but never ignored files", async () => {
+  const repo = await initRepo(path.join(directory, "clean-repo"));
+  await write(repo, ".gitignore", "*.log\n");
+  await write(repo, "tracked.txt", "t\n");
+  commit(repo, "初始");
+  const { exec } = serve(repo);
+  await write(repo, "loose.txt", "loose\n");
+  await write(repo, "untracked-dir/inner.txt", "inner\n");
+  await write(repo, "ignored.log", "ignored\n");
+  const filesOnly = await exec("clean", { directories: false });
+  assert.deepEqual(filesOnly.removed, ["loose.txt"]);
+  await assert.rejects(fs.stat(path.join(repo, "loose.txt")), {
+    code: "ENOENT",
+  });
+  assert.equal(
+    await fs.readFile(path.join(repo, "untracked-dir/inner.txt"), "utf8"),
+    "inner\n",
+  );
+  assert.equal(
+    await fs.readFile(path.join(repo, "ignored.log"), "utf8"),
+    "ignored\n",
+  );
+  const dirs = await exec("clean", { directories: true });
+  assert.deepEqual(dirs.removed, ["untracked-dir"]);
+  await assert.rejects(fs.stat(path.join(repo, "untracked-dir")), {
+    code: "ENOENT",
+  });
+  assert.equal(
+    await fs.readFile(path.join(repo, "ignored.log"), "utf8"),
+    "ignored\n",
+  );
+  assert.equal(
+    await fs.readFile(path.join(repo, "tracked.txt"), "utf8"),
+    "t\n",
+  );
+});
+
+test("submodules lists status and submoduleUpdate initializes them", async () => {
+  const base = path.join(directory, "submodules-repo");
+  const sub = path.join(base, "sub");
+  await initRepo(sub);
+  await write(sub, "s.txt", "sub\n");
+  const subSha = commit(sub, "子模块提交");
+  const repo = await initRepo(path.join(base, "super"));
+  await write(repo, "a.txt", "a\n");
+  commit(repo, "初始");
+  cli(
+    ["-c", "protocol.file.allow=always", "submodule", "add", sub, "libs/sub"],
+    repo,
+  );
+  cli(["commit", "-m", "添加子模块"], repo);
+  cli(["config", "protocol.file.allow", "always"], repo);
+  const { exec } = serve(repo);
+  const listed = await exec("submodules");
+  assert.equal(listed.submodules.length, 1);
+  const entry = listed.submodules[0];
+  assert.equal(entry.path, "libs/sub");
+  assert.equal(entry.sha, subSha);
+  assert.equal(entry.status, "initialized");
+  assert.ok(entry.describe.length > 0);
+  cli(["submodule", "deinit", "-f", "libs/sub"], repo);
+  const uninit = await exec("submodules");
+  assert.equal(uninit.submodules[0].status, "uninitialized");
+  cli(["config", "protocol.file.allow", "always"], repo);
+  const updated = await exec("submoduleUpdate", { path: "libs/sub" });
+  assert.ok(updated.updated.includes("libs/sub"));
+  assert.equal(typeof updated.output, "string");
+  assert.equal(
+    (await fs.readFile(path.join(repo, "libs/sub", "s.txt"), "utf8")).replace(
+      /\r\n/g,
+      "\n",
+    ),
+    "sub\n",
+  );
+  const after = await exec("submodules");
+  assert.equal(after.submodules[0].status, "initialized");
+  const all = await exec("submoduleUpdate");
+  assert.deepEqual(all.updated, []);
+});
+
+test("push supports explicit remote, force-with-lease and follow-tags", async () => {
+  const { base, repo, other, bare } = await remoteSetup("push-options");
+  const { exec } = serve(repo);
+  const mirror = path.join(base, "mirror.git");
+  await fs.mkdir(mirror, { recursive: true });
+  cli(["init", "--bare", "-b", "main", "."], mirror);
+  await exec("addRemote", { name: "mirror", url: mirror });
+  const mainHead = cli(["rev-parse", "HEAD"], repo).trim();
+  const mirrored = await exec("push", { remote: "mirror", setUpstream: true });
+  assert.equal(mirrored.upstream, "mirror/main");
+  assert.equal(cli(["rev-parse", "refs/heads/main"], mirror).trim(), mainHead);
+  await exec("setUpstream", { upstream: "origin/main" });
+  const amended = await exec("amend", { message: "改写后提交" });
+  assert.notEqual(amended.head, mainHead);
+  const forced = await exec("push", { force: true });
+  assert.equal(typeof forced.output, "string");
+  assert.equal(
+    cli(["rev-parse", "refs/heads/main"], bare).trim(),
+    amended.head,
+  );
+  cli(["fetch", "origin"], other);
+  cli(["reset", "--hard", "origin/main"], other);
+  await write(other, "other.txt", "other\n");
+  commit(other, "远端新提交");
+  cli(["push"], other);
+  await assert.rejects(exec("push", { force: true }), (e) =>
+    /stale info|rejected|force-with-lease/i.test(e.message),
+  );
+  await exec("fetch", { remote: "origin" });
+  const remoteHead = cli(["rev-parse", "origin/main"], repo).trim();
+  await exec("reset", { revision: remoteHead, mode: "hard" });
+  await write(repo, "tagged.txt", "tagged\n");
+  commit(repo, "带标签提交");
+  const tagTarget = cli(["rev-parse", "HEAD"], repo).trim();
+  await exec("createTag", {
+    name: "v9.9",
+    revision: "HEAD",
+    message: "发布 9.9",
+  });
+  const pushedTags = await exec("push", { tags: true });
+  assert.equal(typeof pushedTags.output, "string");
+  assert.equal(
+    cli(["rev-parse", "refs/tags/v9.9^{commit}"], bare).trim(),
+    tagTarget,
+  );
+});
+
+test("pull --rebase rebases local commits and merge supports --no-ff and --squash", async () => {
+  const { repo, other } = await remoteSetup("pull-rebase");
+  const { exec } = serve(repo);
+  await write(repo, "local.txt", "local\n");
+  commit(repo, "本地提交");
+  await write(other, "remote.txt", "remote\n");
+  commit(other, "远端提交");
+  cli(["push"], other);
+  const rebased = await exec("update", {
+    paths: [""],
+    revision: "HEAD",
+    mode: "rebase",
+  });
+  assert.equal(rebased.mode, "rebase");
+  assert.equal(rebased.head, cli(["rev-parse", "HEAD"], repo).trim());
+  assert.equal(
+    cli(["log", "-2", "--format=%s"], repo).trim(),
+    "本地提交\n远端提交",
+  );
+  assert.equal(
+    cli(["log", "-1", "--format=%P"], repo).trim().split(" ").length,
+    1,
+  );
+  assert.ok(rebased.files.some((file) => file.path === "remote.txt"));
+  cli(["switch", "-c", "feature"], repo);
+  await write(repo, "feature.txt", "feature\n");
+  commit(repo, "特性提交");
+  cli(["switch", "main"], repo);
+  const mainBefore = cli(["rev-parse", "HEAD"], repo).trim();
+  const noFf = await exec("merge", { name: "feature", noFf: true });
+  assert.deepEqual(noFf.conflicts, []);
+  assert.ok(noFf.files.some((file) => file.path === "feature.txt"));
+  assert.notEqual(cli(["rev-parse", "HEAD"], repo).trim(), mainBefore);
+  assert.equal(
+    cli(["log", "-1", "--format=%P"], repo).trim().split(" ").length,
+    2,
+  );
+  cli(["switch", "-c", "squashed", "main"], repo);
+  await write(repo, "sq1.txt", "1\n");
+  commit(repo, "压一");
+  await write(repo, "sq2.txt", "2\n");
+  commit(repo, "压二");
+  cli(["switch", "main"], repo);
+  const squashBase = cli(["rev-parse", "HEAD"], repo).trim();
+  const squashed = await exec("merge", { name: "squashed", squash: true });
+  assert.equal(squashed.staged, true);
+  assert.deepEqual(squashed.conflicts, []);
+  assert.equal(cli(["rev-parse", "HEAD"], repo).trim(), squashBase);
+  assert.ok(squashed.files.some((file) => file.path === "sq1.txt"));
+  assert.ok(squashed.files.some((file) => file.path === "sq2.txt"));
+  const staged = await exec("status");
+  assert.ok(staged.some((entry) => entry.path === "sq1.txt" && entry.staged));
+  assert.ok(staged.some((entry) => entry.path === "sq2.txt" && entry.staged));
+});
+
+test("stash options control untracked files and keep-index; stashApply keeps the entry", async () => {
+  const repo = await initRepo(path.join(directory, "stash-options-repo"));
+  await write(repo, "a.txt", "a0\n");
+  await write(repo, "b.txt", "b0\n");
+  commit(repo, "初始");
+  const { exec } = serve(repo);
+  await fs.writeFile(path.join(repo, "a.txt"), "a1\n");
+  await write(repo, "untracked.txt", "u\n");
+  await exec("stash", { message: "不含未跟踪", includeUntracked: false });
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "a0\n");
+  assert.equal(
+    await fs.readFile(path.join(repo, "untracked.txt"), "utf8"),
+    "u\n",
+  );
+  assert.equal((await exec("stashList")).length, 1);
+  const applied = await exec("stashApply", { index: 0 });
+  assert.equal(typeof applied.output, "string");
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "a1\n");
+  assert.equal((await exec("stashList")).length, 1);
+  await exec("stashDrop", { index: 0 });
+  cli(["checkout", "--", "a.txt"], repo);
+  await fs.rm(path.join(repo, "untracked.txt"));
+  await fs.writeFile(path.join(repo, "a.txt"), "staged a\n");
+  cli(["add", "a.txt"], repo);
+  await fs.writeFile(path.join(repo, "b.txt"), "worktree b\n");
+  await exec("stash", { message: "保留索引", keepIndex: true });
+  const state = new Map(
+    (await exec("status")).map((entry) => [entry.path, entry]),
+  );
+  assert.equal(state.get("a.txt").staged, true);
+  assert.equal(state.get("b.txt"), undefined);
+  assert.equal(
+    await fs.readFile(path.join(repo, "a.txt"), "utf8"),
+    "staged a\n",
+  );
+  assert.equal(await fs.readFile(path.join(repo, "b.txt"), "utf8"), "b0\n");
+  assert.equal((await exec("stashList")).length, 1);
+  await exec("stashDrop", { index: 0 });
+  await exec("reset", { revision: "HEAD", mode: "hard" });
+  await fs.writeFile(path.join(repo, "b.txt"), "apply b\n");
+  await exec("stash", { message: "apply 测试" });
+  const appliedAgain = await exec("stashApply", { index: 0 });
+  assert.equal(typeof appliedAgain.output, "string");
+  assert.equal(
+    await fs.readFile(path.join(repo, "b.txt"), "utf8"),
+    "apply b\n",
+  );
+  assert.equal((await exec("stashList")).length, 1);
+  await exec("stashDrop", { index: 0 });
+});
+
+test("log exposes parents, refs and supports search, author and all", async () => {
+  const repo = await initRepo(path.join(directory, "log-meta-repo"));
+  await write(repo, "a.txt", "a\n");
+  const root = commit(repo, "初始 Alpha");
+  const { exec } = serve(repo);
+  cli(["switch", "-c", "side"], repo);
+  await write(repo, "side.txt", "side\n");
+  cli(["add", "-A"], repo);
+  cli(
+    [
+      "-c",
+      "user.name=王五",
+      "-c",
+      "user.email=wang@example.com",
+      "commit",
+      "-m",
+      "侧支 Beta",
+    ],
+    repo,
+  );
+  const sideSha = cli(["rev-parse", "HEAD"], repo).trim();
+  cli(["switch", "main"], repo);
+  await write(repo, "main.txt", "main\n");
+  const mainSha = commit(repo, "主干 Gamma");
+  await exec("createTag", { name: "v1", revision: root });
+  const all = await exec("log", { path: "", limit: 20, all: true });
+  const bySha = new Map(all.map((entry) => [entry.revision, entry]));
+  assert.ok(bySha.has(mainSha));
+  assert.ok(bySha.has(sideSha));
+  assert.ok(bySha.has(root));
+  assert.deepEqual(bySha.get(root).parents, []);
+  assert.deepEqual(bySha.get(sideSha).parents, [root]);
+  assert.deepEqual(bySha.get(mainSha).parents, [root]);
+  assert.ok(bySha.get(mainSha).refs.includes("HEAD -> main"));
+  assert.ok(bySha.get(sideSha).refs.includes("side"));
+  assert.ok(bySha.get(root).refs.includes("tag: v1"));
+  assert.equal(bySha.get(mainSha).author, "测试用户");
+  assert.equal(bySha.get(mainSha).message, "主干 Gamma");
+  assert.ok(bySha.get(mainSha).date);
+  assert.deepEqual(
+    bySha.get(mainSha).paths.map((item) => item.path),
+    ["main.txt"],
+  );
+  const current = await exec("log", { path: "", limit: 20 });
+  assert.ok(!current.some((entry) => entry.revision === sideSha));
+  assert.ok(current.some((entry) => entry.revision === root));
+  const searched = await exec("log", {
+    path: "",
+    limit: 20,
+    all: true,
+    search: "beta",
+  });
+  assert.deepEqual(
+    searched.map((entry) => entry.revision),
+    [sideSha],
+  );
+  const authored = await exec("log", {
+    path: "",
+    limit: 20,
+    all: true,
+    author: "王五",
+  });
+  assert.deepEqual(
+    authored.map((entry) => entry.revision),
+    [sideSha],
+  );
+  const combined = await exec("log", {
+    path: "",
+    limit: 20,
+    all: true,
+    author: "王五",
+    search: "ALPHA",
+  });
+  assert.deepEqual(combined, []);
+});
+
+test("diff mode distinguishes HEAD, index and working tree; status splits partial staging", async () => {
+  const repo = await initRepo(path.join(directory, "diff-mode-repo"));
+  await write(repo, "a.txt", "head\n");
+  await write(repo, "single.txt", "base\n");
+  const first = commit(repo, "初始");
+  const { exec } = serve(repo);
+  await write(repo, "a.txt", "staged\n");
+  cli(["add", "a.txt"], repo);
+  await write(repo, "a.txt", "working\n");
+  const head = await exec("diff", { path: "a.txt" });
+  assert.equal(head.before, "head\n");
+  assert.equal(head.after, "working\n");
+  const working = await exec("diff", { path: "a.txt", mode: "working" });
+  assert.equal(working.before, "staged\n");
+  assert.equal(working.after, "working\n");
+  const staged = await exec("diff", { path: "a.txt", mode: "staged" });
+  assert.equal(staged.before, "head\n");
+  assert.equal(staged.after, "staged\n");
+  assert.equal(staged.oldBytes, Buffer.byteLength("head\n"));
+  assert.equal(staged.newBytes, Buffer.byteLength("staged\n"));
+  assert.equal(typeof staged.additions, "number");
+  assert.equal(typeof staged.deletions, "number");
+  await write(repo, "new.txt", "fresh\n");
+  const stagedNew = await exec("diff", { path: "new.txt", mode: "staged" });
+  assert.equal(stagedNew.before, "");
+  assert.equal(stagedNew.after, "");
+  const workingNew = await exec("diff", { path: "new.txt", mode: "working" });
+  assert.equal(workingNew.before, "");
+  assert.equal(workingNew.after, "fresh\n");
+  await write(repo, "single.txt", "changed\n");
+  const entries = await exec("status");
+  const indexEntry = entries.find((entry) => entry.id === "a.txt#index");
+  const worktreeEntry = entries.find((entry) => entry.id === "a.txt#worktree");
+  assert.ok(indexEntry && worktreeEntry);
+  assert.equal(indexEntry.path, "a.txt");
+  assert.equal(indexEntry.staged, true);
+  assert.equal(indexEntry.status, "modified");
+  assert.equal(worktreeEntry.path, "a.txt");
+  assert.equal(worktreeEntry.staged, false);
+  assert.equal(worktreeEntry.status, "modified");
+  const singleEntries = entries.filter((entry) => entry.path === "single.txt");
+  assert.equal(singleEntries.length, 1);
+  assert.equal(singleEntries[0].id, "single.txt");
+  assert.equal(singleEntries[0].staged, false);
+  const plan = await exec("commitPlan", { paths: ["a.txt"] });
+  assert.equal(plan.entries.length, 1);
+  assert.equal(plan.entries[0].path, "a.txt");
+  assert.equal(plan.entries[0].staged, true);
+  assert.deepEqual(plan.paths, ["a.txt"]);
+  const revertPlan = await exec("revertPlan", {
+    paths: ["a.txt", "new.txt", "single.txt"],
+  });
+  assert.deepEqual(revertPlan.paths, ["a.txt", "single.txt"]);
+  const discarded = await exec("revert", {
+    paths: revertPlan.paths,
+    fingerprint: revertPlan.fingerprint,
+  });
+  assert.equal(
+    discarded.output,
+    "已放弃工作区更改，已暂存内容保留。未跟踪文件不会被删除。",
+  );
+  assert.equal(await fs.readFile(path.join(repo, "a.txt"), "utf8"), "staged\n");
+  assert.equal(
+    await fs.readFile(path.join(repo, "single.txt"), "utf8"),
+    "base\n",
+  );
+  const afterRevert = await exec("status");
+  const remaining = afterRevert.find((entry) => entry.path === "a.txt");
+  assert.equal(remaining.id, "a.txt");
+  assert.equal(remaining.staged, true);
+  assert.equal(remaining.status, "modified");
+  assert.equal(remaining.movedFrom, undefined);
+  const second = commit(repo, "第二次");
+  const compared = await exec("diff", {
+    path: "a.txt",
+    oldRevision: first,
+    newRevision: second,
+    repositoryPath: "a.txt",
+    mode: "working",
+  });
+  assert.equal(compared.before, "head\n");
+  assert.equal(compared.after, "staged\n");
 });

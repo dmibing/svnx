@@ -7,10 +7,12 @@ import "../ai.css";
 export default function AiDialog({
   workspaceId,
   workspaceName,
+  vcs,
   onClose,
 }: {
   workspaceId: string;
   workspaceName: string;
+  vcs: "svn" | "git";
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -36,7 +38,9 @@ export default function AiDialog({
       onClose={onClose}
     >
       <p className="modal-caption">
-        把当前暂存的变更（没有暂存内容时取全部本地变更）发送给已配置的模型做只读分析，不会修改工作区，也不会上传仓库地址或凭据。
+        {vcs === "git"
+          ? "把当前暂存的变更（没有暂存内容时取全部本地变更）发送给已配置的模型做只读分析，不会修改工作区，也不会上传仓库地址或凭据。"
+          : "把当前全部本地变更发送给已配置的模型做只读分析，不会修改工作区，也不会上传仓库地址或凭据。"}
       </p>
       {error && (
         <p role="alert" className="warning-box">
@@ -47,7 +51,10 @@ export default function AiDialog({
         <>
           <p className="modal-note">
             已分析 {result.files} 个路径（
-            {result.source === "staged" ? "当前暂存" : "本地变更"}）
+            {vcs === "git" && result.source === "staged"
+              ? "当前暂存"
+              : "本地变更"}
+            ）
             {result.truncated
               ? "；差异超过上限已截断，结论可能不完整。"
               : "。"}

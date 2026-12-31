@@ -45,6 +45,9 @@ export default function DiffView({
   emptyState,
   onResolved,
   capabilities,
+  diffMode,
+  patch,
+  onBlame,
 }: {
   workspace: Workspace;
   file: FileEntry | null;
@@ -55,6 +58,19 @@ export default function DiffView({
   onConflict: () => void;
   onResolved: () => Promise<void>;
   emptyState?: { title: string; description: string; actions: ReactNode };
+  /** Git only: which pair of versions the diff compares. */
+  diffMode?: "head" | "working" | "staged";
+  /** Git only: gutter actions for staging, unstaging and reverting changes. */
+  patch?: {
+    enabled: boolean;
+    mode: "working" | "staged";
+    busy?: boolean;
+    onApply: (
+      action: "stage" | "unstage" | "discard",
+      patch: string,
+    ) => Promise<void>;
+  };
+  onBlame?: () => void;
 }) {
   const [data, setData] = useState<Diff | null>(null),
     [loading, setLoading] = useState(false),
@@ -74,7 +90,13 @@ export default function DiffView({
     setEncoding("auto");
     setData(null);
     setTab("content");
-  }, [workspace.id, target, comparison?.newRevision, comparison?.oldRevision]);
+  }, [
+    workspace.id,
+    target,
+    comparison?.newRevision,
+    comparison?.oldRevision,
+    diffMode,
+  ]);
   const request = {
     workspaceId: workspace.id,
     path: target ?? "",
@@ -86,7 +108,9 @@ export default function DiffView({
           ...(comparison.peg !== undefined ? { peg: comparison.peg } : {}),
           ...(comparison.label ? { label: comparison.label } : {}),
         }
-      : {}),
+      : diffMode
+        ? { mode: diffMode }
+        : {}),
     encoding,
     loadLarge,
   };
@@ -118,6 +142,7 @@ export default function DiffView({
     encoding,
     loadLarge,
     file,
+    diffMode,
     textConflict,
   ]);
   if (textConflict && target !== undefined)
@@ -164,10 +189,20 @@ export default function DiffView({
     <>
       <div className="diff-heading">
         <FileIcon path={target || ""} />
-        <span title={target}>
+        <span aria-label={target || "工作副本根目录"}>
           {target?.split("/").at(-1) || "工作副本根目录"}
         </span>
-        {file && <Badge file={file} />}
+        {file && <Badge file={file} vcs={capabilities.vcs} />}
+        {onBlame && (
+          <button
+            className="button subtle diff-blame"
+            aria-label="查看文件责备"
+            title="查看文件责备"
+            onClick={onBlame}
+          >
+            责备
+          </button>
+        )}
         <button
           className="icon-button push-right"
           title="复制相对路径"
@@ -369,6 +404,7 @@ export default function DiffView({
                   inline={inline}
                   ignoreWhitespace={ignore}
                   direction={direction}
+                  patch={patch}
                 />
               )}
             </div>
@@ -376,7 +412,7 @@ export default function DiffView({
         )}
       </div>
       <div className="diff-footer">
-        <span title={target}>{target}</span>
+        <span>{target}</span>
         <span>
           <Select
             label="文件编码"

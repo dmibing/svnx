@@ -44,13 +44,33 @@ export const titles: Record<string, string> = {
   conflict: "解决冲突",
   browse: "浏览工作副本",
   backups: "还原备份",
-  remove: "移除工作副本记录",
+  remove: "移除文件夹",
   lock: "加锁",
   unlock: "解锁",
   cleanup: "清理工作副本",
   branch: "分支",
   stash: "暂存",
   push: "推送",
+  unstage: "取消暂存",
+};
+// Git names the same operations differently: staging instead of adding to
+// version control, the index instead of the working copy.
+const gitTitles: Record<string, string> = {
+  add: "暂存更改",
+  revert: "放弃更改",
+  delete: "删除文件",
+  deleteDirect: "删除文件（不备份）",
+  untrack: "从版本控制移除",
+  untrackAndIgnore: "从版本控制移除并忽略",
+  move: "重命名／移动",
+  update: "拉取更新",
+  ignore: "加入 .gitignore",
+  browse: "浏览仓库",
+  cleanup: "整理仓库",
+  branch: "分支",
+  stash: "储藏",
+  push: "推送",
+  unstage: "取消暂存",
 };
 interface BranchItem {
   name: string;
@@ -101,9 +121,7 @@ function normalizeBranches(
       record.remote === "remote" ||
       ["remote", "remotes"].includes(String(record.kind ?? record.type ?? ""));
     const isCurrent =
-      record.current === true ||
-      record.isCurrent === true ||
-      name === current;
+      record.current === true || record.isCurrent === true || name === current;
     return {
       name,
       remote: isRemote,
@@ -188,6 +206,7 @@ const validBranchStart = (value: string) =>
 export default function Operations({
   kind,
   initialRevision = "HEAD",
+  initialMessage = "",
   workspace,
   paths,
   execute,
@@ -199,6 +218,7 @@ export default function Operations({
 }: {
   kind: string;
   initialRevision?: string;
+  initialMessage?: string;
   workspace: Workspace;
   paths: string[];
   execute: Execute;
@@ -213,7 +233,7 @@ export default function Operations({
   const [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
     [plan, setPlan] = useState<Plan | null>(null),
-    [message, setMessage] = useState(""),
+    [message, setMessage] = useState(initialMessage),
     [value, setValue] = useState(""),
     [name, setName] = useState(""),
     [revision, setRevision] = useState(initialRevision),
@@ -242,18 +262,60 @@ export default function Operations({
       action?: string;
     } | null>(null);
   const [branches, setBranches] = useState<BranchItem[]>([]);
-  const [remoteBranches, setRemoteBranches] = useState<BranchItem[]>([]);
   const [currentBranch, setCurrentBranch] = useState(workspace.branch || "");
   const [newBranch, setNewBranch] = useState("");
   const [branchFrom, setBranchFrom] = useState("");
   const [branchConfirm, setBranchConfirm] = useState<{
-    action: "delete" | "merge";
+    action: "delete" | "merge" | "rebase";
     name: string;
   } | null>(null);
+  // 确认框要说明将要更改的文件数，与状态栏的合并确认窗口保持一致。
+  const [branchPreview, setBranchPreview] = useState<{
+    count: number | null;
+    loading: boolean;
+    error: string;
+  }>({ count: null, loading: false, error: "" });
+  const previewAction = branchConfirm?.action;
+  const previewName = branchConfirm?.name;
+  useEffect(() => {
+    if (!previewAction || previewAction === "delete" || !previewName) return;
+    let cancelled = false;
+    setBranchPreview({ count: null, loading: true, error: "" });
+    void run<{ count: number }>("mergePreview", {
+      workspaceId: workspace.id,
+      name: previewName,
+      mode: previewAction,
+    })
+      .then((result) => {
+        if (!cancelled)
+          setBranchPreview({ count: result.count, loading: false, error: "" });
+      })
+      .catch((e) => {
+        if (!cancelled)
+          setBranchPreview({
+            count: null,
+            loading: false,
+            error: describeError(e),
+          });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewAction, previewName, workspace.id]);
+  // The dialog stays quiet until a rename or a custom start point is asked for.
+  const [renaming, setRenaming] = useState(false);
+  const [showStart, setShowStart] = useState(false);
   const [branchForce, setBranchForce] = useState(false);
   const [stashes, setStashes] = useState<StashItem[]>([]);
   const [stashMessage, setStashMessage] = useState("");
   const [stashConfirm, setStashConfirm] = useState<number | null>(null);
+  const [progress, setProgress] = useState<{
+    rebase: { kind: string; branch: string | null; onto: string | null } | null;
+    merge: { head: string } | null;
+    cherryPick: { head: string } | null;
+    revert: { head: string } | null;
+  }>({ rebase: null, merge: null, cherryPick: null, revert: null });
+  const [renameBranch, setRenameBranch] = useState("");
   const [panelError, setPanelError] = useState("");
   const [panelNotice, setPanelNotice] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -322,13 +384,75 @@ export default function Operations({
       preferredCurrent || workspace.branch || "",
     );
     setBranches(next.local);
-    setRemoteBranches(next.remote);
-    setCurrentBranch(next.current || preferredCurrent || workspace.branch || "");
+    setCurrentBranch(
+      next.current || preferredCurrent || workspace.branch || "",
+    );
     return next;
   };
   const refreshStashes = async () => {
     const raw = await run<unknown>("stashList", { workspaceId: workspace.id });
     setStashes(normalizeStashes(raw));
+  };
+  const refreshProgress = async () => {
+    const raw = (await run<{
+      rebase?: {
+        kind: string;
+        branch: string | null;
+        onto: string | null;
+      } | null;
+      merge?: { head: string } | null;
+      cherryPick?: { head: string } | null;
+      revert?: { head: string } | null;
+    }>("inProgress", { workspaceId: workspace.id })) as {
+      rebase?: {
+        kind: string;
+        branch: string | null;
+        onto: string | null;
+      } | null;
+      merge?: { head: string } | null;
+      cherryPick?: { head: string } | null;
+      revert?: { head: string } | null;
+    };
+    setProgress({
+      rebase: raw?.rebase ?? null,
+      merge: raw?.merge ?? null,
+      cherryPick: raw?.cherryPick ?? null,
+      revert: raw?.revert ?? null,
+    });
+  };
+  const controlCherryPick = (action: "continue" | "abort" | "skip") =>
+    void panelAct(
+      () => execute("cherryPickControl", { action }),
+      action === "abort"
+        ? "已中止拣选"
+        : action === "skip"
+          ? "已跳过当前提交"
+          : "已继续拣选",
+      refreshProgress,
+    );
+  const controlRevert = (action: "continue" | "abort" | "skip") =>
+    void panelAct(
+      () => execute("revertControl", { action }),
+      action === "abort"
+        ? "已中止还原"
+        : action === "skip"
+          ? "已跳过当前提交"
+          : "已继续还原",
+      refreshProgress,
+    );
+  const renameCurrentBranch = async () => {
+    const name = currentBranch || workspace.branch || "";
+    const target = renameBranch.trim();
+    if (!name || !target) return;
+    const ok = await panelAct(
+      () => execute("renameBranch", { name, newName: target }),
+      `已把分支 ${name} 重命名为 ${target}`,
+      () => refreshBranches(target),
+    );
+    if (ok) {
+      setRenameBranch("");
+      setRenaming(false);
+    }
   };
   const panelAct = async (
     action: () => Promise<unknown>,
@@ -398,22 +522,118 @@ export default function Operations({
     }
   };
   const mergeBranch = async (name: string) => {
-    const ok = await panelAct(
-      () => execute("merge", { name }),
-      `已将分支 ${name} 合并到当前分支`,
-      () => refreshBranches(),
-    );
-    if (ok) setBranchConfirm(null);
+    setBusy(true);
+    setPanelError("");
+    setPanelNotice("");
+    try {
+      const result = (await execute("merge", { name })) as {
+        conflicts?: string[];
+      };
+      await refreshBranches();
+      await refreshProgress();
+      setPanelNotice(
+        result.conflicts?.length
+          ? `合并已停在 ${result.conflicts.length} 个冲突文件上；解决冲突并暂存后提交即可完成，也可以中止合并。`
+          : `已将分支 ${name} 合并到当前分支`,
+      );
+      setBranchConfirm(null);
+    } catch (e) {
+      setPanelError(describeError(e));
+      try {
+        await refreshProgress();
+      } catch {
+        // 保留原始操作错误
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const rebaseOnto = async (name: string) => {
+    setBusy(true);
+    setPanelError("");
+    setPanelNotice("");
+    try {
+      const result = (await execute("rebase", { name })) as {
+        conflicts?: string[];
+      };
+      await refreshBranches();
+      await refreshProgress();
+      setPanelNotice(
+        result.conflicts?.length
+          ? `变基已停在 ${result.conflicts.length} 个冲突文件上；解决冲突并暂存后可以继续，也可以跳过或中止。`
+          : `已把当前分支变基到 ${name}`,
+      );
+    } catch (e) {
+      setPanelError(describeError(e));
+      try {
+        await refreshProgress();
+      } catch {
+        // 保留原始操作错误
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const controlRebase = async (action: "continue" | "abort" | "skip") => {
+    setBusy(true);
+    setPanelError("");
+    setPanelNotice("");
+    try {
+      const result = (await execute("rebaseControl", { action })) as {
+        conflicts?: string[];
+      };
+      await refreshBranches();
+      await refreshProgress();
+      setPanelNotice(
+        result.conflicts?.length
+          ? `变基仍停在 ${result.conflicts.length} 个冲突文件上；解决冲突并暂存后再继续。`
+          : {
+              continue: "已继续变基",
+              abort: "已中止变基，分支回到变基前的状态",
+              skip: "已跳过当前提交",
+            }[action],
+      );
+    } catch (e) {
+      setPanelError(describeError(e));
+      try {
+        await refreshProgress();
+      } catch {
+        // 保留原始操作错误
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const abortMerge = async () => {
+    setBusy(true);
+    setPanelError("");
+    setPanelNotice("");
+    try {
+      await execute("mergeAbort");
+      await refreshBranches();
+      await refreshProgress();
+      setPanelNotice("已中止合并，工作区回到合并前的状态");
+    } catch (e) {
+      setPanelError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
   };
   const saveStash = async () => {
     const message = stashMessage.trim();
     const ok = await panelAct(
       () => execute("stash", message ? { message } : {}),
-      "已暂存当前修改",
+      "已储藏当前修改",
       refreshStashes,
     );
     if (ok) setStashMessage("");
   };
+  const applyStash = (index: number) =>
+    void panelAct(
+      () => execute("stashApply", { index }),
+      `已应用 stash@{${index}}（条目保留）`,
+      refreshStashes,
+    );
   const popStash = (index: number) =>
     void panelAct(
       () => execute("stashPop", { index }),
@@ -484,6 +704,7 @@ export default function Operations({
           setValue(first);
         } else if (kind === "branch") {
           await refreshBranches();
+          await refreshProgress();
         } else if (kind === "stash") {
           await refreshStashes();
         }
@@ -583,7 +804,11 @@ export default function Operations({
             const entry = plan?.entries.find((file) => file.path === path);
             return (
               <div className="plan-file" key={path}>
-                {entry ? <Badge file={entry} /> : <Check size={14} />}
+                {entry ? (
+                  <Badge file={entry} vcs={capabilities.vcs} />
+                ) : (
+                  <Check size={14} />
+                )}
                 <span>{path || "工作副本根目录"}</span>
               </div>
             );
@@ -616,12 +841,7 @@ export default function Operations({
       </button>
     </footer>
   );
-  const dialogTitle =
-    kind === "cleanup" && git
-      ? "整理仓库"
-      : kind === "update" && git
-        ? "拉取更新"
-        : titles[kind] || kind;
+  const dialogTitle = (git && gitTitles[kind]) || titles[kind] || kind;
   return (
     <Dialog
       title={dialogTitle}
@@ -689,13 +909,13 @@ export default function Operations({
           )}
           <p className="modal-caption">
             {git
-              ? "仅提交以下路径；未跟踪文件会在提交时自动添加。"
+              ? "仅提交以下路径；未跟踪文件会作为新增文件一并暂存并提交。"
               : "仅提交以下路径。新增父目录会作为依赖列出；未列出的文件不会自动加入。"}
           </p>
           <div className="commit-files">
             {plan.entries.map((f) => (
               <div className="plan-file" key={f.id}>
-                <Badge file={f} />
+                <Badge file={f} vcs={capabilities.vcs} />
                 <span>{f.path || "工作副本根目录"}</span>
               </div>
             ))}
@@ -767,23 +987,29 @@ export default function Operations({
           <div className="warning-box">
             <AlertTriangle size={20} />
             <div>
-              <strong>还原将丢弃下列路径的未提交修改。</strong>
+              <strong>
+                {git
+                  ? "放弃下列路径的未提交修改。"
+                  : "还原将丢弃下列路径的未提交修改。"}
+              </strong>
               <p>
-                执行前备份现有文件内容。未跟踪文件不会被删除；新增项只取消版本控制调度。
+                {git
+                  ? "工作区和暂存区都会还原到 HEAD。执行前备份现有文件内容；未跟踪文件不会被删除。"
+                  : "执行前备份现有文件内容。未跟踪文件不会被删除；新增项只取消版本控制调度。"}
               </p>
             </div>
           </div>
           <div className="revert-paths">
             {plan.entries.map((f) => (
               <div key={f.id}>
-                <Badge file={f} />
+                <Badge file={f} vcs={capabilities.vcs} />
                 {f.path || "工作副本根目录"}
               </div>
             ))}
           </div>
           {footer(
             () => execute("revert", { paths, fingerprint: plan.fingerprint }),
-            "备份并还原",
+            git ? "备份并放弃更改" : "备份并还原",
             !plan.paths.length,
             true,
           )}
@@ -792,10 +1018,29 @@ export default function Operations({
       {kind === "add" && (
         <>
           <p className="modal-caption">
-            添加以下路径。选择目录时，包含其全部未忽略的子文件和子目录；添加后需要提交才会上传到仓库。
+            {git
+              ? "将以下路径加入暂存区。选择目录时，包含其全部未忽略的子文件和子目录；暂存后需要提交才会写入仓库历史。"
+              : "添加以下路径。选择目录时，包含其全部未忽略的子文件和子目录；添加后需要提交才会上传到仓库。"}
           </p>
           <pre className="path-preview">{paths.join("\n")}</pre>
-          {footer(() => execute("add", { paths }), "添加", !paths.length)}
+          {footer(
+            () => execute("add", { paths }),
+            git ? "暂存" : "添加",
+            !paths.length,
+          )}
+        </>
+      )}
+      {kind === "unstage" && (
+        <>
+          <p className="modal-caption">
+            将以下路径从暂存区移回工作区，文件内容不会改变；已暂存的更改会回到「更改」列表。
+          </p>
+          <pre className="path-preview">{paths.join("\n")}</pre>
+          {footer(
+            () => execute("unstage", { paths }),
+            "取消暂存",
+            !paths.length,
+          )}
         </>
       )}
       {["untrack", "untrackAndIgnore"].includes(kind) && (
@@ -803,11 +1048,17 @@ export default function Operations({
           <div className="warning-box">
             <AlertTriangle size={18} />
             <div>
-              <strong>保留本地内容，标记为从仓库删除</strong>
+              <strong>
+                {git
+                  ? "保留本地文件，仅从 Git 索引中移除"
+                  : "保留本地内容，标记为从仓库删除"}
+              </strong>
               <p>
                 目录操作包含子目录。执行后会产生待提交的删除记录；提交后，其他成员拉取时会同步移除这些路径。不会自动提交。
                 {kind === "untrackAndIgnore"
-                  ? "同时在各自父目录添加忽略规则；提交删除记录和目录属性后完成共享。"
+                  ? git
+                    ? "同时在各自父目录的 .gitignore 中添加忽略规则。"
+                    : "同时在各自父目录添加忽略规则；提交删除记录和目录属性后完成共享。"
                   : "不会自动添加忽略规则。"}
               </p>
             </div>
@@ -815,9 +1066,13 @@ export default function Operations({
           <pre className="path-preview">{paths.join("\n")}</pre>
           {footer(
             () => execute(kind, { paths }),
-            kind === "untrackAndIgnore"
-              ? "停止跟踪并添加忽略"
-              : "停止跟踪并保留本地文件",
+            git
+              ? kind === "untrackAndIgnore"
+                ? "移除并加入 .gitignore"
+                : "移除并保留本地文件"
+              : kind === "untrackAndIgnore"
+                ? "停止跟踪并添加忽略"
+                : "停止跟踪并保留本地文件",
             !paths.length,
             true,
           )}
@@ -828,11 +1083,17 @@ export default function Operations({
           <div className="warning-box">
             <AlertTriangle size={20} />
             <div>
-              <strong>删除本地内容并标记为待提交删除。</strong>
+              <strong>
+                {git
+                  ? "删除本地文件并把删除加入暂存区。"
+                  : "删除本地内容并标记为待提交删除。"}
+              </strong>
               <p>
                 {kind === "deleteDirect"
                   ? "不创建备份，未提交的本地内容将被删除。目录操作包含子目录；删除需要提交后才会影响远端。"
-                  : "目录操作包含子目录。先备份现有内容，再执行删除；删除需要提交后才会影响远端。"}
+                  : git
+                    ? "目录操作包含子目录。先备份现有内容，再删除并暂存；删除需要提交后才会影响远端。"
+                    : "目录操作包含子目录。先备份现有内容，再执行删除；删除需要提交后才会影响远端。"}
               </p>
             </div>
           </div>
@@ -848,8 +1109,10 @@ export default function Operations({
       {kind === "move" && (
         <>
           <p className="modal-caption">
-            源路径：{first}。移动会保留 {vcsName}
-            历史记录；提交时需要同时选择源和目标。
+            源路径：{first}。
+            {git
+              ? "使用 git mv 重命名或移动，Git 会保留历史记录；提交时需要同时选择源和目标。"
+              : `移动会保留 ${vcsName} 历史记录；提交时需要同时选择源和目标。`}
           </p>
           <label className="field-label" htmlFor="destination">
             目标路径（相对工作副本根目录）
@@ -890,8 +1153,7 @@ export default function Operations({
               />
               <div className="modal-note">输入 HEAD 或提交 SHA。</div>
               {footer(
-                () =>
-                  execute("update", { paths, revision, mode: "ff" }),
+                () => execute("update", { paths, revision, mode: "ff" }),
                 "还原到该提交",
                 !gitRevisionPattern.test(revision),
               )}
@@ -899,10 +1161,11 @@ export default function Operations({
           ) : (
             <>
               <p className="modal-caption">
-                Git 只能整库拉取。获取只从远端读取最新提交信息；拉取会把远端提交同步到当前分支。
+                Git
+                只能整库拉取。获取只从远端读取最新提交信息；拉取会把远端提交同步到当前分支。
               </p>
               <div className="modal-note">
-                “拉取（仅快进）”要求本地与远端没有分叉；“拉取并合并”会在分叉时创建合并，遇到冲突时请解决后再继续。
+                “拉取（仅快进）”要求本地与远端没有分叉；“拉取并合并”会在分叉时创建合并；“拉取（变基）”会把本地提交重放到远端提交之上。遇到冲突时请解决后再继续。
               </div>
               <footer>
                 <button className="button" disabled={busy} onClick={onClose}>
@@ -948,6 +1211,23 @@ export default function Operations({
                   }
                 >
                   拉取并合并
+                </button>
+                <button
+                  className="button"
+                  disabled={busy || loading}
+                  onClick={() =>
+                    void act(
+                      () =>
+                        execute("update", {
+                          paths,
+                          revision: "HEAD",
+                          mode: "rebase",
+                        }),
+                      "拉取（变基）",
+                    )
+                  }
+                >
+                  拉取（变基）
                 </button>
               </footer>
             </>
@@ -1273,14 +1553,17 @@ export default function Operations({
             ))}
           </div>
           <p className="modal-note">
-            选择文件后可查看差异、历史、属性或进行文件操作。
+            {git
+              ? "选择文件后可查看差异、历史或进行文件操作。"
+              : "选择文件后可查看差异、历史、属性或进行文件操作。"}
           </p>
         </>
       )}
       {kind === "backups" && (
         <>
           <p className="modal-caption">
-            备份只恢复文件内容，不改变 {vcsName} 版本控制状态。恢复前会再次备份当前内容。
+            备份只恢复文件内容，不改变 {vcsName}{" "}
+            版本控制状态。恢复前会再次备份当前内容。
           </p>
           <div className="backup-list">
             {backups.map((b) => (
@@ -1366,7 +1649,8 @@ export default function Operations({
         <>
           {git ? (
             <p className="modal-caption">
-              整理 Git 仓库（git gc），压缩对象并清理无用的临时对象。不会改动工作区文件或提交历史，请确认没有其他
+              整理 Git 仓库（git
+              gc），压缩对象并清理无用的临时对象。不会改动工作区文件或提交历史，请确认没有其他
               Git 操作正在此仓库运行。
             </p>
           ) : (
@@ -1375,10 +1659,7 @@ export default function Operations({
               客户端正在修改此目录。本操作不删除未跟踪或忽略的文件。
             </p>
           )}
-          {footer(
-            () => execute("cleanup"),
-            git ? "整理仓库" : "清理工作副本",
-          )}
+          {footer(() => execute("cleanup"), git ? "整理仓库" : "清理工作副本")}
         </>
       )}
       {kind === "branch" && (
@@ -1390,15 +1671,51 @@ export default function Operations({
             </div>
             {workspace.upstream && <small>上游 {workspace.upstream}</small>}
             <button
+              className="button subtle"
+              disabled={busy || loading}
+              aria-expanded={renaming}
+              onClick={() => setRenaming(!renaming)}
+            >
+              重命名
+            </button>
+            <button
               className="icon-button"
               title="刷新分支"
               aria-label="刷新分支"
               disabled={busy || loading}
-              onClick={() => void refreshBranches()}
+              onClick={() =>
+                void Promise.all([refreshBranches(), refreshProgress()])
+              }
             >
               <RefreshCw size={14} className={loading ? "spin" : ""} />
             </button>
           </div>
+          {renaming && (
+            <div className="git-inline-form">
+              <input
+                className="text-input"
+                aria-label="新的分支名称"
+                placeholder="新的分支名称"
+                value={renameBranch}
+                autoFocus
+                onChange={(event) => setRenameBranch(event.target.value)}
+              />
+              <button
+                className="button primary"
+                disabled={busy || loading || !renameBranch.trim()}
+                onClick={() => void renameCurrentBranch()}
+              >
+                确认重命名
+              </button>
+              <button
+                className="button"
+                disabled={busy}
+                onClick={() => setRenaming(false)}
+              >
+                取消
+              </button>
+            </div>
+          )}
           {panelError && (
             <p className="warning-box" role="alert">
               {panelError}
@@ -1408,6 +1725,125 @@ export default function Operations({
             <p className="modal-note" role="status">
               {panelNotice}
             </p>
+          )}
+          {(progress.rebase ||
+            progress.merge ||
+            progress.cherryPick ||
+            progress.revert) && (
+            <div className="git-confirm-box">
+              {progress.cherryPick ? (
+                <>
+                  <strong>拣选进行中</strong>
+                  <p className="modal-note">
+                    解决冲突并暂存后可以继续；也可以跳过当前提交，或中止拣选回到之前的状态。
+                  </p>
+                  <div className="git-confirm-actions">
+                    <button
+                      className="button danger"
+                      disabled={busy}
+                      onClick={() => controlCherryPick("abort")}
+                    >
+                      中止拣选
+                    </button>
+                    <button
+                      className="button"
+                      disabled={busy}
+                      onClick={() => controlCherryPick("skip")}
+                    >
+                      跳过当前提交
+                    </button>
+                    <button
+                      className="button primary"
+                      disabled={busy}
+                      onClick={() => controlCherryPick("continue")}
+                    >
+                      继续拣选
+                    </button>
+                  </div>
+                </>
+              ) : progress.revert ? (
+                <>
+                  <strong>还原进行中</strong>
+                  <p className="modal-note">
+                    解决冲突并暂存后可以继续；也可以跳过当前提交，或中止还原回到之前的状态。
+                  </p>
+                  <div className="git-confirm-actions">
+                    <button
+                      className="button danger"
+                      disabled={busy}
+                      onClick={() => controlRevert("abort")}
+                    >
+                      中止还原
+                    </button>
+                    <button
+                      className="button"
+                      disabled={busy}
+                      onClick={() => controlRevert("skip")}
+                    >
+                      跳过当前提交
+                    </button>
+                    <button
+                      className="button primary"
+                      disabled={busy}
+                      onClick={() => controlRevert("continue")}
+                    >
+                      继续还原
+                    </button>
+                  </div>
+                </>
+              ) : progress.rebase ? (
+                <>
+                  <strong>
+                    变基进行中
+                    {progress.rebase.branch
+                      ? `：${progress.rebase.branch}`
+                      : ""}
+                  </strong>
+                  <p className="modal-note">
+                    解决冲突并暂存后可以继续；也可以跳过当前提交，或中止变基回到变基前的状态。
+                  </p>
+                  <div className="git-confirm-actions">
+                    <button
+                      className="button danger"
+                      disabled={busy}
+                      onClick={() => void controlRebase("abort")}
+                    >
+                      中止变基
+                    </button>
+                    <button
+                      className="button"
+                      disabled={busy}
+                      onClick={() => void controlRebase("skip")}
+                    >
+                      跳过当前提交
+                    </button>
+                    <button
+                      className="button primary"
+                      disabled={busy}
+                      onClick={() => void controlRebase("continue")}
+                    >
+                      继续变基
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <strong>合并进行中</strong>
+                  <p className="modal-note">
+                    解决冲突并暂存后提交即可完成合并；也可以中止合并回到合并前的状态。
+                  </p>
+                  <div className="git-confirm-actions">
+                    <button
+                      className="button danger"
+                      disabled={busy}
+                      onClick={() => void abortMerge()}
+                    >
+                      中止合并
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           )}
           {loading ? (
             <p className="modal-caption">正在读取分支…</p>
@@ -1426,47 +1862,67 @@ export default function Operations({
                         className={`git-branch-row${isCurrent ? " current" : ""}`}
                       >
                         <GitBranch size={15} />
-                        <span className="git-branch-name" title={branch.name}>
-                          {branch.name}
-                        </span>
                         {isCurrent ? (
-                          <span className="git-tag">当前</span>
+                          <>
+                            <span className="git-branch-name">
+                              {branch.name}
+                            </span>
+                            <span className="git-tag">当前</span>
+                          </>
                         ) : (
-                          <span className="git-branch-actions">
+                          <>
                             <button
-                              className="button subtle"
+                              className="git-branch-name switch"
                               disabled={busy}
+                              aria-label={`切换到分支 ${branch.name}`}
                               onClick={() => switchToBranch(branch.name)}
                             >
-                              切换
+                              {branch.name}
                             </button>
-                            <button
-                              className="button subtle"
-                              disabled={busy}
-                              onClick={() => {
-                                setBranchConfirm({
-                                  action: "merge",
-                                  name: branch.name,
-                                });
-                                setBranchForce(false);
-                              }}
-                            >
-                              合并到当前
-                            </button>
-                            <button
-                              className="button subtle danger-text"
-                              disabled={busy}
-                              onClick={() => {
-                                setBranchConfirm({
-                                  action: "delete",
-                                  name: branch.name,
-                                });
-                                setBranchForce(false);
-                              }}
-                            >
-                              删除
-                            </button>
-                          </span>
+                            <span className="git-branch-actions">
+                              <button
+                                className="button subtle"
+                                disabled={busy}
+                                onClick={() => {
+                                  setBranchConfirm({
+                                    action: "merge",
+                                    name: branch.name,
+                                  });
+                                  setBranchForce(false);
+                                }}
+                              >
+                                合并到当前
+                              </button>
+                              {capabilities.rebase && (
+                                <button
+                                  className="button subtle"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setBranchConfirm({
+                                      action: "rebase",
+                                      name: branch.name,
+                                    });
+                                    setBranchForce(false);
+                                  }}
+                                >
+                                  变基到此
+                                </button>
+                              )}
+                              <button
+                                className="button subtle danger-text"
+                                disabled={busy}
+                                onClick={() => {
+                                  setBranchConfirm({
+                                    action: "delete",
+                                    name: branch.name,
+                                  });
+                                  setBranchForce(false);
+                                }}
+                              >
+                                删除
+                              </button>
+                            </span>
+                          </>
                         )}
                       </div>
                     );
@@ -1506,23 +1962,25 @@ export default function Operations({
                           className="button danger"
                           disabled={busy}
                           onClick={() =>
-                            void deleteBranch(
-                              branchConfirm.name,
-                              branchForce,
-                            )
+                            void deleteBranch(branchConfirm.name, branchForce)
                           }
                         >
                           确认删除
                         </button>
                       </div>
                     </>
-                  ) : (
+                  ) : branchConfirm.action === "rebase" ? (
                     <>
-                      <strong>
-                        将分支 {branchConfirm.name} 合并到当前分支？
-                      </strong>
+                      <strong>把当前分支变基到 {branchConfirm.name}？</strong>
                       <p className="modal-note">
-                        合并可能产生冲突；有冲突时需要先解决再提交。
+                        当前分支的提交会逐个重放到目标之上，改写提交历史；要求工作区没有未提交的修改。遇到冲突时可以继续、跳过或中止。
+                      </p>
+                      <p className="modal-note">
+                        {branchPreview.loading
+                          ? "正在计算受影响的文件…"
+                          : branchPreview.error
+                            ? `无法预览此操作：${branchPreview.error}`
+                            : `此变基将更改 ${branchPreview.count} 个文件`}
                       </p>
                       <div className="git-confirm-actions">
                         <button
@@ -1534,10 +1992,44 @@ export default function Operations({
                         </button>
                         <button
                           className="button primary"
+                          disabled={busy || branchPreview.loading}
+                          onClick={() => {
+                            const name = branchConfirm.name;
+                            setBranchConfirm(null);
+                            void rebaseOnto(name);
+                          }}
+                        >
+                          确认变基
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <strong>
+                        将分支 {branchConfirm.name} 合并到当前分支？
+                      </strong>
+                      <p className="modal-note">
+                        合并可能产生冲突；有冲突时需要先解决再提交。
+                      </p>
+                      <p className="modal-note">
+                        {branchPreview.loading
+                          ? "正在计算受影响的文件…"
+                          : branchPreview.error
+                            ? `无法预览此操作：${branchPreview.error}`
+                            : `此合并将更改 ${branchPreview.count} 个文件`}
+                      </p>
+                      <div className="git-confirm-actions">
+                        <button
+                          className="button"
                           disabled={busy}
-                          onClick={() =>
-                            void mergeBranch(branchConfirm.name)
-                          }
+                          onClick={() => setBranchConfirm(null)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          className="button primary"
+                          disabled={busy || branchPreview.loading}
+                          onClick={() => void mergeBranch(branchConfirm.name)}
                         >
                           确认合并
                         </button>
@@ -1557,16 +2049,6 @@ export default function Operations({
                     disabled={busy}
                     onChange={(event) => setNewBranch(event.target.value)}
                   />
-                  <input
-                    className="text-input"
-                    placeholder="起点：HEAD、分支名或提交 SHA（可选）"
-                    aria-label="分支起点"
-                    value={branchFrom}
-                    disabled={busy}
-                    onChange={(event) =>
-                      setBranchFrom(event.target.value.trim())
-                    }
-                  />
                   <button
                     className="button primary"
                     disabled={
@@ -1579,34 +2061,36 @@ export default function Operations({
                   >
                     创建分支
                   </button>
+                  <button
+                    className="button subtle"
+                    disabled={busy}
+                    aria-expanded={showStart}
+                    onClick={() => setShowStart(!showStart)}
+                  >
+                    {showStart ? "收起起点" : "指定起点"}
+                  </button>
                 </div>
-                {newBranch.trim() &&
-                  !validBranchName(newBranch.trim()) && (
-                    <p className="inline-warning">
-                      分支名称不能以 - 或 / 开头、不能以 / 结尾，且不能包含空格、..、~、^、:、?、*、[。
-                    </p>
-                  )}
-              </div>
-              {!!remoteBranches.length && (
-                <div className="git-panel-section">
-                  <h3 className="field-label">
-                    远端分支 · {remoteBranches.length}
-                  </h3>
-                  <div className="git-branch-list">
-                    {remoteBranches.map((branch) => (
-                      <div className="git-branch-row" key={branch.name}>
-                        <GitBranch size={14} />
-                        <span
-                          className="git-branch-name"
-                          title={branch.name}
-                        >
-                          {branch.name}
-                        </span>
-                      </div>
-                    ))}
+                {showStart && (
+                  <div className="git-inline-form">
+                    <input
+                      className="text-input"
+                      placeholder="起点：HEAD、分支名或提交 SHA"
+                      aria-label="分支起点"
+                      value={branchFrom}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setBranchFrom(event.target.value.trim())
+                      }
+                    />
                   </div>
-                </div>
-              )}
+                )}
+                {newBranch.trim() && !validBranchName(newBranch.trim()) && (
+                  <p className="inline-warning">
+                    分支名称不能以 - 或 / 开头、不能以 /
+                    结尾，且不能包含空格、..、~、^、:、?、*、[。
+                  </p>
+                )}
+              </div>
             </>
           )}
           <footer>
@@ -1633,8 +2117,8 @@ export default function Operations({
             <div className="git-inline-form">
               <input
                 className="text-input"
-                placeholder="暂存说明（可选）"
-                aria-label="暂存说明"
+                placeholder="储藏说明（可选）"
+                aria-label="储藏说明"
                 value={stashMessage}
                 disabled={busy}
                 onChange={(event) => setStashMessage(event.target.value)}
@@ -1644,7 +2128,7 @@ export default function Operations({
                 disabled={busy}
                 onClick={() => void saveStash()}
               >
-                暂存
+                储藏
               </button>
             </div>
             <p className="modal-note">
@@ -1652,23 +2136,25 @@ export default function Operations({
             </p>
           </div>
           <div className="git-panel-section">
-            <h3 className="field-label">暂存列表 · {stashes.length}</h3>
+            <h3 className="field-label">储藏列表 · {stashes.length}</h3>
             {loading ? (
-              <p className="modal-caption">正在读取暂存…</p>
+              <p className="modal-caption">正在读取储藏…</p>
             ) : stashes.length ? (
               <div className="git-branch-list">
                 {stashes.map((stash) => (
                   <div className="git-stash-row" key={stash.index}>
                     <div className="git-stash-info">
                       <span className="git-tag">{`stash@{${stash.index}}`}</span>
-                      <span
-                        className="git-branch-name"
-                        title={stash.message}
-                      >
-                        {stash.message}
-                      </span>
+                      <span className="git-branch-name">{stash.message}</span>
                     </div>
                     <span className="git-branch-actions">
+                      <button
+                        className="button subtle"
+                        disabled={busy}
+                        onClick={() => applyStash(stash.index)}
+                      >
+                        应用
+                      </button>
                       <button
                         className="button subtle"
                         disabled={busy}
@@ -1707,7 +2193,7 @@ export default function Operations({
                 ))}
               </div>
             ) : (
-              <p className="muted-caption">暂无暂存。</p>
+              <p className="muted-caption">暂无储藏。</p>
             )}
           </div>
           <footer>
@@ -1731,8 +2217,8 @@ export default function Operations({
             {typeof workspace.ahead === "number" ||
             typeof workspace.behind === "number" ? (
               <p className="modal-note">
-                领先 {workspace.ahead || 0} 个提交，落后{" "}
-                {workspace.behind || 0} 个提交。
+                领先 {workspace.ahead || 0} 个提交，落后 {workspace.behind || 0}{" "}
+                个提交。
               </p>
             ) : null}
           </div>

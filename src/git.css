@@ -99,6 +99,32 @@
   min-height: 26px;
   font-size: 12px;
 }
+/* A branch row shows only its name; clicking the name switches, and the
+   actions appear on hover or keyboard focus, like the source control rows. */
+.git-branch-row .git-branch-name.switch {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.git-branch-row .git-branch-name.switch:hover:not(:disabled) {
+  color: var(--blue);
+}
+.git-branch-row .git-branch-name.switch:disabled {
+  cursor: default;
+}
+.git-branch-row .git-branch-actions {
+  display: none;
+}
+.git-branch-row:hover .git-branch-actions,
+.git-branch-row:focus-within .git-branch-actions {
+  display: flex;
+}
 .danger-text {
   color: var(--red);
 }
@@ -201,9 +227,9 @@
   gap: 8px;
 }
 .settings-grid .theme-options button {
-  flex: 1 1 calc(33.333% - 6px);
-  min-width: 88px;
-  height: 62px;
+  flex: 1 1 calc(25% - 6px);
+  min-width: 92px;
+  height: 56px;
   gap: 5px;
   padding: 6px 4px;
   font-size: 11px;
@@ -241,9 +267,39 @@
 .light-diff-degraded {
   color: var(--orange);
 }
+.light-diff-probe-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.light-diff-probe {
+  display: inline-block;
+  visibility: hidden;
+  white-space: pre;
+}
+.light-diff-wrap {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.light-diff.wrap .light-diff-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.light-diff.wrap .light-diff-row {
+  align-items: flex-start;
+}
 .light-diff-scroll {
   flex: 1;
   min-height: 0;
+  position: relative;
   overflow: auto;
   background: var(--bg);
 }
@@ -259,6 +315,14 @@
 }
 .light-diff-row.split {
   display: grid;
+}
+.light-diff-row.split.pane {
+  display: flex;
+}
+.light-diff-row.split.pane .light-diff-cell {
+  flex: 1 1 auto;
+  border-right: 0;
+  overflow: visible;
 }
 .light-diff-row.inline.add {
   background: var(--green-bg);
@@ -311,6 +375,127 @@
   padding-right: 12px;
   white-space: pre;
 }
+/* 轻量差异视图的语法着色：配色与 Monaco 基础主题（vs / vs-dark）保持一致。 */
+:root {
+  --tok-comment: #008000;
+  --tok-string: #a31515;
+  --tok-number: #098658;
+  --tok-keyword: #0000ff;
+  --tok-control: #af00db;
+  --tok-type: #267f99;
+  --tok-function: #795e26;
+  --tok-variable: #001080;
+  --tok-constant: #0070c1;
+  --tok-property: #0451a5;
+  --tok-tag: #800000;
+  --tok-metatag: #0000ff;
+  --tok-regexp: #811f3f;
+  --tok-invalid: #cd3131;
+}
+:root[data-theme="dark"],
+:root[data-theme="vscode-dark"] {
+  --tok-comment: #6a9955;
+  --tok-string: #ce9178;
+  --tok-number: #b5cea8;
+  --tok-keyword: #569cd6;
+  --tok-control: #c586c0;
+  --tok-type: #4ec9b0;
+  --tok-function: #dcdcaa;
+  --tok-variable: #9cdcfe;
+  --tok-constant: #4fc1ff;
+  --tok-property: #9cdcfe;
+  --tok-tag: #569cd6;
+  --tok-metatag: #569cd6;
+  --tok-regexp: #d16969;
+  --tok-invalid: #f44747;
+}
+:root[data-theme="monokai"] {
+  --tok-comment: #75715e;
+  --tok-string: #e6db74;
+  --tok-number: #ae81ff;
+  --tok-keyword: #f92672;
+  --tok-control: #f92672;
+  --tok-type: #66d9ef;
+  --tok-function: #a6e22e;
+  --tok-variable: #f8f8f2;
+  --tok-constant: #ae81ff;
+  --tok-property: #a6e22e;
+  --tok-tag: #f92672;
+  --tok-metatag: #f92672;
+  --tok-regexp: #e6db74;
+  --tok-invalid: #f44747;
+}
+:root[data-theme="solarized-light"] {
+  --tok-comment: #93a1a1;
+  --tok-string: #2aa198;
+  --tok-number: #d33682;
+  --tok-keyword: #859900;
+  --tok-control: #859900;
+  --tok-type: #b58900;
+  --tok-function: #268bd2;
+  --tok-variable: #657b83;
+  --tok-constant: #cb4b16;
+  --tok-property: #268bd2;
+  --tok-tag: #268bd2;
+  --tok-metatag: #859900;
+  --tok-regexp: #dc322f;
+  --tok-invalid: #dc322f;
+}
+.light-diff-text .tok-comment {
+  color: var(--tok-comment);
+}
+.light-diff-text .tok-string {
+  color: var(--tok-string);
+}
+.light-diff-text .tok-number {
+  color: var(--tok-number);
+}
+.light-diff-text .tok-keyword {
+  color: var(--tok-keyword);
+}
+.light-diff-text .tok-control {
+  color: var(--tok-control);
+}
+.light-diff-text .tok-type {
+  color: var(--tok-type);
+}
+.light-diff-text .tok-function {
+  color: var(--tok-function);
+}
+.light-diff-text .tok-variable {
+  color: var(--tok-variable);
+}
+.light-diff-text .tok-constant {
+  color: var(--tok-constant);
+}
+.light-diff-text .tok-property {
+  color: var(--tok-property);
+}
+.light-diff-text .tok-tag {
+  color: var(--tok-tag);
+}
+.light-diff-text .tok-metatag {
+  color: var(--tok-metatag);
+}
+.light-diff-text .tok-regexp {
+  color: var(--tok-regexp);
+}
+.light-diff-text .tok-invalid {
+  color: var(--tok-invalid);
+}
+.light-diff-text .tok-strong {
+  font-weight: 600;
+}
+.light-diff-text .tok-emphasis {
+  font-style: italic;
+}
+.light-diff-text .tok-heading {
+  color: var(--tok-keyword);
+  font-weight: 600;
+}
+.light-diff-text .tok-link {
+  color: var(--tok-variable);
+}
 .light-diff-fallback {
   flex: 1;
   display: flex;
@@ -334,4 +519,127 @@
   padding: 2px 8px;
   min-height: 28px;
   font-size: 12px;
+}
+.light-diff-row.selectable {
+  cursor: pointer;
+}
+.light-diff-row.selected {
+  outline: 1px solid var(--blue);
+  outline-offset: -1px;
+  background-color: color-mix(in srgb, var(--blue) 12%, transparent);
+}
+.light-diff-row.selected .light-diff-number {
+  color: var(--blue);
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+.light-diff-actions {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.light-diff-row:hover .light-diff-actions,
+.light-diff-row:focus-within .light-diff-actions,
+.light-diff.has-selection .light-diff-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.light-diff-action {
+  height: 17px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.light-diff-action:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.light-diff-action.discard:hover:not(:disabled) {
+  border-color: var(--red);
+  color: var(--red);
+}
+.light-diff-action:focus-visible {
+  outline: 1px solid var(--blue);
+  outline-offset: 1px;
+}
+.light-diff-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+/* 并排视图：左右两栏各自滚动条 + 中间可拖动分隔条。 */
+.light-diff-panes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  background: var(--bg);
+}
+.light-diff-pane {
+  position: relative;
+  min-width: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+/* 隐藏量尺行：与真实行同样式，只用来撑出内容宽度，不占高度、不响应指针。 */
+.light-diff-sizer {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.light-diff-sash {
+  position: relative;
+  min-width: 0;
+  cursor: col-resize;
+  touch-action: none;
+}
+.light-diff-sash::before {
+  content: "";
+  position: absolute;
+  inset: 0 -2px;
+}
+.light-diff-sash::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  right: 2px;
+  background: var(--line);
+}
+.light-diff-sash:hover::after,
+.light-diff-sash:focus-visible::after,
+.light-diff.dragging .light-diff-sash::after {
+  background: var(--blue);
+}
+.light-diff-sash:focus-visible {
+  outline: none;
+}
+.light-diff.dragging {
+  user-select: none;
+}
+.light-diff.dragging .light-diff-pane {
+  cursor: col-resize;
+}
+/* 块操作按钮固定在右侧栏的可视右边缘，横向滚动时不会被内容带出视野。 */
+.light-diff-row.split.pane .light-diff-actions {
+  position: sticky;
+  top: 2px;
+  right: 8px;
+  margin-left: auto;
+  align-self: flex-start;
+  flex: 0 0 auto;
 }

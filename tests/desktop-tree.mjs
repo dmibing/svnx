@@ -62,36 +62,36 @@ try {
   let page = await app.firstWindow();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Layout preference persists per profile; reset it so the suite is repeatable.
+  await page.evaluate(() => localStorage.removeItem("revx.fileLayout"));
+  await page.reload();
+  await expect(page.getByRole("button", { name: "平铺显示", exact: true })).toBeVisible({
+    timeout: 30000,
+  });
   // Files sit under folders by default; start from the flat list on purpose.
   await page.getByRole("button", { name: "平铺显示", exact: true }).click();
   await expect(page.locator(".file-row")).toHaveCount(3, { timeout: 30000 });
   await page.getByRole("button", { name: "文件树显示", exact: true }).click();
   await expect(page.locator(".tree-folder")).toHaveCount(2);
   await expect(
-    page.locator('.tree-folder-label[title="src"] svg.lucide-folder-open'),
+    page.locator('.tree-folder-label[data-path="src"] svg.lucide-folder-open'),
   ).toBeVisible();
-  await page
-    .getByRole("checkbox", { name: "选择目录 src", exact: true })
-    .check();
-  await expect(page.locator(".list-summary")).toContainText("已选择 2 个文件");
-  await page.locator('.tree-folder-label[title="src"]').click();
+  await expect(page.locator(".list-summary")).toHaveCount(0);
+  await expect(
+    page.locator(".file-row input[type=checkbox]"),
+  ).toHaveCount(0);
+  await page.locator('.tree-folder-label[data-path="src"]').click();
   await expect(page.locator(".file-row")).toHaveCount(2);
   await expect(
-    page.locator('.tree-folder-label[title="src"] svg.lucide-folder'),
+    page.locator('.tree-folder-label[data-path="src"] svg.lucide-folder'),
   ).toBeVisible();
-  await expect(page.locator(".list-summary")).toContainText("已选择 2 个文件");
+  await page.getByRole("button", { name: "筛选文件", exact: true }).click();
   await page
     .getByRole("textbox", { name: "搜索文件", exact: true })
     .fill("b.vue");
-  await expect(page.locator(".tree-folder")).toHaveCount(2);
+  await expect(page.locator(".tree-folder")).toHaveCount(1);
   await expect(page.locator(".file-row:not(.tree-folder)")).toHaveCount(1);
   await page.getByRole("textbox", { name: "搜索文件", exact: true }).fill("");
-  await page
-    .getByRole("checkbox", { name: "选择目录 src", exact: true })
-    .uncheck();
-  await page
-    .getByRole("checkbox", { name: "选择 src/a.cs", exact: true })
-    .check();
   await page
     .locator(".file-row:not(.tree-folder)")
     .filter({ hasText: "a.cs" })
@@ -114,9 +114,10 @@ try {
   await page.screenshot({ path: "artifacts/file-tree-light.png" });
   await page.evaluate(() => localStorage.setItem("revx.fileLayout", "tree"));
   await page.reload();
+  // One toggle button: in tree mode it offers the flat list.
   await expect(
-    page.getByRole("button", { name: "文件树显示", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "平铺显示", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "平铺显示", exact: true }).click();
   await expect(page.locator(".tree-folder")).toHaveCount(0);
   await fs.mkdir(path.join(root, "ThirdParty", ".mimosa"), { recursive: true });
@@ -128,23 +129,50 @@ try {
     path.join(root, "ThirdParty", ".mimosa", "notes.md"),
     "notes\n",
   );
+  await fs.mkdir(path.join(root, "Chain", "one", "two", "three"), {
+    recursive: true,
+  });
+  await fs.writeFile(
+    path.join(root, "Chain", "one", "two", "three", "deep.txt"),
+    "deep\n",
+  );
   await page.keyboard.press("F5");
-  await page.getByRole("combobox", { name: "状态筛选" }).click();
-  await page.getByRole("option", { name: /^未跟踪/ }).click();
+  await expect(
+    page.getByRole("button", { name: "未跟踪的更改", exact: true }),
+  ).toBeVisible({ timeout: 20000 });
+  await expect(
+    page.locator(".file-group-header").filter({
+      has: page.locator('.group-label[aria-label="合并更改"]'),
+    }),
+  ).toContainText("0");
+  await expect(
+    page.locator(".file-group-header input[type=checkbox]"),
+  ).toHaveCount(0);
   const directory = page
     .locator(".file-row")
-    .filter({ has: page.locator('.file-name[title="ThirdParty"]') });
+    .filter({ has: page.locator('.file-name[data-path="ThirdParty"]') });
   await expect(directory.locator("svg.lucide-folder")).toBeVisible();
   await expect(
-    page.locator('.file-name[title="ThirdParty/library.cs"]'),
+    page.locator('.file-name[data-path="ThirdParty/library.cs"]'),
   ).toBeVisible();
   await page.getByRole("button", { name: "文件树显示", exact: true }).click();
   await expect(
-    page.locator('.tree-folder-label[title="ThirdParty"]'),
+    page.locator('.tree-folder-label[data-path="ThirdParty"]'),
   ).toHaveAttribute("aria-expanded", "true");
   await expect(
-    page.locator('.tree-folder-label[title="ThirdParty/.mimosa"]'),
+    page.locator('.tree-folder-label[data-path="ThirdParty/.mimosa"]'),
   ).toBeVisible();
+  // A single-child folder chain is one row, with its files directly below.
+  await expect(page.locator('.tree-folder-label[data-path^="Chain"]')).toHaveCount(
+    1,
+  );
+  await expect(
+    page.locator(".tree-folder-label", { hasText: "Chain\\one\\two\\three" }),
+  ).toBeVisible();
+  await expect(
+    page.locator('.file-name[data-path="Chain/one/two/three/deep.txt"]'),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "筛选文件", exact: true }).click();
   await page
     .getByRole("textbox", { name: "搜索文件", exact: true })
     .fill("notes.md");

@@ -1,4 +1,6 @@
 // 首版仅提供简体中文；领域状态、操作和错误码与界面文案分离。
+import type { Vcs } from "../types";
+
 export const locale = "zh-CN";
 export const vcsNames: Record<string, string> = {
   svn: "SVN",
@@ -30,6 +32,17 @@ export const letters: Record<string, string> = {
   incomplete: "!",
   normal: "·",
 };
+// Git and SVN describe the same change kinds with different markers: a file Git
+// does not track yet is an added file (A), while SVN calls it unversioned (?).
+const gitLetters: Record<string, string> = { ...letters, unversioned: "A" };
+const gitStatusNames: Record<string, string> = {
+  ...statusNames,
+  unversioned: "添加文件",
+};
+export const statusLetter = (status: string, vcs: Vcs = "svn") =>
+  (vcs === "git" ? gitLetters : letters)[status] || status[0];
+export const statusName = (status: string, vcs: Vcs = "svn") =>
+  (vcs === "git" ? gitStatusNames : statusNames)[status] || status;
 export const operationNames: Record<string, string> = {
   checkout: "检出",
   clone: "克隆",
@@ -50,10 +63,39 @@ export const operationNames: Record<string, string> = {
   switchBranch: "切换分支",
   deleteBranch: "删除分支",
   merge: "合并分支",
-  stash: "暂存修改",
+  mergeAbort: "中止合并",
+  rebase: "变基",
+  rebaseControl: "处理变基",
+  inProgress: "读取进行中的操作",
+  unstage: "取消暂存",
+  stash: "储藏修改",
   stashList: "读取暂存",
   stashPop: "恢复暂存",
-  stashDrop: "删除暂存",
+  stashDrop: "删除储藏",
+  stashApply: "应用储藏",
+  tags: "读取标签",
+  createTag: "创建标签",
+  deleteTag: "删除标签",
+  checkoutRevision: "检出提交",
+  reset: "重置",
+  cherryPick: "拣选提交",
+  cherryPickControl: "处理拣选",
+  revertCommit: "还原提交",
+  revertControl: "处理还原",
+  amend: "修补提交",
+  renameBranch: "重命名分支",
+  setUpstream: "设置上游",
+  remotes: "读取远端",
+  addRemote: "添加远端",
+  removeRemote: "移除远端",
+  setRemoteUrl: "修改远端地址",
+  compare: "比较引用",
+  blame: "读取责备",
+  reflog: "读取 reflog",
+  applyPatch: "应用补丁",
+  submodules: "读取子模块",
+  submoduleUpdate: "更新子模块",
+  clean: "清理未跟踪文件",
   add: "添加",
   delete: "删除",
   untrack: "停止跟踪",

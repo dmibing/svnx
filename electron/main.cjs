@@ -15,7 +15,12 @@ const path = require("node:path");
 const os = require("node:os");
 const { randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
-const { schemasFor, revision, capabilities, aiRequest } = require("./contracts.cjs");
+const {
+  schemasFor,
+  revision,
+  capabilities,
+  aiRequest,
+} = require("./contracts.cjs");
 const { limits } = require("./memory.cjs");
 const { themes } = require("./themes.json");
 const { SoftwareUpdate, RELEASE_URL } = require("./software-update.cjs");
@@ -30,7 +35,9 @@ let softwareUpdate,
   installingUpdate = false;
 // Electron only understands light, dark and system; every custom theme maps to
 // the appearance it was designed for.
-const themeAppearance = new Map(themes.map((theme) => [theme.id, theme.appearance]));
+const themeAppearance = new Map(
+  themes.map((theme) => [theme.id, theme.appearance]),
+);
 function applyTheme(id) {
   const appearance = themeAppearance.get(id) || "system";
   nativeTheme.themeSource = appearance === "system" ? "system" : appearance;
@@ -67,6 +74,9 @@ let writing = Promise.resolve();
 const pending = new Map(),
   activeTasks = new Map(),
   watchers = new Map();
+// Queries that never change the working copy. They must not broadcast
+// "changed": the renderer refreshes on that event, and a query it runs while
+// refreshing would then trigger the next refresh, looping forever.
 const readMethods = new Set([
   "status",
   "incoming",
@@ -84,6 +94,15 @@ const readMethods = new Set([
   "branches",
   "stashList",
   "aiContext",
+  "inProgress",
+  "tags",
+  "remotes",
+  "compare",
+  "blame",
+  "reflog",
+  "submodules",
+  "mergePreview",
+  "avatars",
 ]);
 const defaults = {
   statusCat: true,
@@ -279,10 +298,7 @@ async function setup() {
   worker = utilityProcess.fork(path.join(__dirname, "worker.cjs"), [], {
     stdio: "pipe",
     serviceName: "RevX 版本库服务",
-    execArgv: [
-      `--max-old-space-size=${limits.workerHeapMb}`,
-      "--expose-gc",
-    ],
+    execArgv: [`--max-old-space-size=${limits.workerHeapMb}`, "--expose-gc"],
   });
   worker.on("message", (m) => {
     if (m.type) {
@@ -420,8 +436,17 @@ async function setup() {
   });
   handle("revx:remove", async (id) => {
     if (typeof id !== "string") throw new Error("工作副本 ID 无效");
-    if ([...activeTasks.values()].some((t) => t.workspaceId === id))
-      throw new Error("请等待该工作副本任务结束");
+    // A query still in flight would fail against an unregistered workspace, so
+    // let those end first; a write keeps blocking the removal.
+    const running = () =>
+      [...activeTasks.values()].filter((task) => task.workspaceId === id);
+    const deadline = Date.now() + 5000;
+    while (running().length) {
+      if (running().some((task) => !readMethods.has(task.method)))
+        throw new Error("请等待该工作副本任务结束");
+      if (Date.now() > deadline) throw new Error("请等待该工作副本任务结束");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     config.workspaces = config.workspaces.filter((w) => w.id !== id);
     watchers.get(id)?.close();
     watchers.delete(id);
@@ -475,7 +500,8 @@ async function setup() {
       patch.aiBaseUrl !== undefined &&
       (typeof patch.aiBaseUrl !== "string" ||
         patch.aiBaseUrl.length > 2000 ||
-        (patch.aiBaseUrl !== "" && !/^https?:\/\/[^\s]+$/i.test(patch.aiBaseUrl)))
+        (patch.aiBaseUrl !== "" &&
+          !/^https?:\/\/[^\s]+$/i.test(patch.aiBaseUrl)))
     )
       throw new Error("AI 接口地址必须是 http(s) 地址");
     if (
@@ -626,8 +652,7 @@ async function setup() {
     } catch (error) {
       throw new Error(`无法连接模型接口：${error.message}`);
     }
-    if (!response.ok)
-      throw new Error(`模型接口返回 HTTP ${response.status}`);
+    if (!response.ok) throw new Error(`模型接口返回 HTTP ${response.status}`);
     const body = await response.text();
     if (body.length > 1024 * 1024)
       throw new Error("模型返回内容过大，已放弃读取");
@@ -700,16 +725,13 @@ async function setup() {
         id,
       );
       const result =
-        method === "checkout" || method === "clone" ? await register(data) : data;
+        method === "checkout" || method === "clone"
+          ? await register(data)
+          : data;
       if (
-        [
-          "update",
-          "commit",
-          "push",
-          "fetch",
-          "merge",
-          "switchBranch",
-        ].includes(method)
+        ["update", "commit", "push", "fetch", "merge", "switchBranch"].includes(
+          method,
+        )
       ) {
         const workspace = config.workspaces.find(
           (w) => w.id === params.workspaceId,
